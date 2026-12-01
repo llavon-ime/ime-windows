@@ -287,10 +287,15 @@
                   Style="{StaticResource SettingsErrorStyle}"
                   Visibility="Collapsed"/>
             </StackPanel>
-            <Button x:Name="LoraButton"
-                Grid.Column="1"
-                Content="開始改進模型"
-                VerticalAlignment="Center"/>
+            <!-- Keep the tooltip on an enabled wrapper so it works while the button is disabled. -->
+            <Border Grid.Column="1"
+                Background="Transparent"
+                VerticalAlignment="Center"
+                ToolTipService.ToolTip="施工中 : 因v2版本更新 暫時停用模型微調功能">
+              <Button x:Name="LoraButton"
+                  Content="開始改進模型"
+                  IsEnabled="False"/>
+            </Border>
           </Grid>
         </Border>
 
