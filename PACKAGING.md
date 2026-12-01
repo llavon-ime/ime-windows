@@ -143,6 +143,11 @@ Windows App SDK 以自含方式部署在 `bin/` 中，使用者不需要另外�
 3. `%ProgramData%\Llavon IME\models\current.revision` 指向的已驗證模型；字表為 `bin/../tables`
 4. 舊版位置 `bin/../models`
 
+若儲存的模型選擇或命令列指定了舊詞表模型，服務會在 Vulkan 預熱前拒絕它，改載入已安裝的
+新版預設模型。替換成功後會清除儲存的模型覆寫，避免下次啟動再次選回舊模型；相容的自訂模型
+會保留。若新版也載入失敗，會顯示模型路徑及錯誤原因，等待使用者按「確定」後才退出。
+錯誤視窗等待期間保留服務單例鎖，避免前端重試時重複彈窗。
+
 **前端 DLL** 找 `bopomofo_char.json`：
 
 1. 環境變數 `LLAVON_IME_TABLES_DIR`

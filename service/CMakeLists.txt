@@ -57,6 +57,9 @@ add_executable(llavon-ime-service
     src/service/training_data_writer.hpp
     src/service/winrt_http.hpp
     src/service/process_mta.hpp
+    src/service/model_startup.hpp
+    src/service/startup_error.cpp
+    src/service/startup_error.hpp
     src/settings/update_checker.hpp
     src/service.rc
     src/service.manifest
@@ -133,6 +136,14 @@ set_target_properties(llavon-ime-service PROPERTIES WIN32_EXECUTABLE YES)
 target_link_options(llavon-ime-service PRIVATE /ENTRY:mainCRTStartup)
 
 if(BUILD_TESTING)
+    add_executable(service-startup-tests tests/startup_tests.cpp src/service/startup_error.cpp)
+    target_compile_features(service-startup-tests PRIVATE cxx_std_23)
+    target_compile_definitions(service-startup-tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    target_compile_options(service-startup-tests PRIVATE /W4 /WX /utf-8 /permissive-)
+    target_include_directories(service-startup-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(service-startup-tests PRIVATE ime-core::ime-core user32)
+    add_test(NAME service-startup COMMAND service-startup-tests)
+
     add_executable(service-pipe-listener-tests tests/pipe_listener_tests.cpp)
     target_compile_features(service-pipe-listener-tests PRIVATE cxx_std_23)
     target_compile_definitions(service-pipe-listener-tests PRIVATE
