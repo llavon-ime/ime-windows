@@ -1793,7 +1793,9 @@ void TextService::show_candidate_list(const BopomofoPos& bopomofoPos, ITfContext
     });
 }
 
-inline constexpr LONG kMaxPreCompositionContextChars = 384;
+// Enough UTF-16 units for 1024 Unicode scalars plus one preceding boundary.
+// Tokenization applies the sentence-aware scalar limit after acquisition.
+inline constexpr LONG kMaxPreCompositionContextChars = 2050;
 inline constexpr ULONG kRangeReadChunkChars = 128;
 
 bool append_range_text(TfEditCookie ec, ITfRange* range, std::u16string& context) {
@@ -1900,6 +1902,9 @@ std::u16string TextService::get_pre_composit_context(ITfContext* pContext, TfEdi
     if (!read_pre_context_with_acp(ec, anchor_range.get(), context)) {
         read_pre_context_with_shift(ec, anchor_range.get(), context);
     }
+    // TSF ranges count UTF-16 units and may start inside a surrogate pair.
+    if (!context.empty() && context.front() >= 0xDC00 && context.front() <= 0xDFFF)
+        context.erase(context.begin());
     return context;
 }
 

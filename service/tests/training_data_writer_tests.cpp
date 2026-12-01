@@ -7,8 +7,11 @@
 #include <windows.h>
 #include <sqlite3.h>
 #include <rfl/json.hpp>
+#include <ime-core/encoding_tables.hpp>
 
 #include <filesystem>
+#include <algorithm>
+#include <cstddef>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -683,7 +686,7 @@ int main() {
         dataset_path += L".training.jsonl";
         {
             std::ofstream config(config_path, std::ios::binary | std::ios::trunc);
-            config << R"({"vocab_size":20000,"max_position_embeddings":384})";
+            config << R"({"vocab_size":32768,"max_position_embeddings":4096})";
         }
         const auto dataset = write_lora_numeric_dataset(
             records, std::filesystem::path(LLAVON_TEST_TABLES_DIR),
@@ -724,9 +727,10 @@ int main() {
         weighted_input.close();
         auto mixed_record = records.front();
         mixed_record.event_id = u"mixed:1";
-        mixed_record.answer = u"你，a2你";
+        mixed_record.context = u"";
+        mixed_record.answer = u"你iPhone4.9%你";
         mixed_record.padding_json =
-            R"([{"syllable":"ㄋㄧ","tone":3},{"literal":"，"},{"literal":"a"},{"literal":"2"},{"syllable":"ㄋㄧ","tone":3}])";
+            R"([{"syllable":"ㄋㄧ","tone":3},{"literal":"i"},{"literal":"P"},{"literal":"h"},{"literal":"o"},{"literal":"n"},{"literal":"e"},{"literal":"4"},{"literal":"."},{"literal":"9"},{"literal":"%"},{"syllable":"ㄋㄧ","tone":3}])";
         auto incomplete_record = mixed_record;
         incomplete_record.event_id = u"incomplete:1";
         incomplete_record.answer = u"ㄉ2";
@@ -743,33 +747,25 @@ int main() {
             mixed_dataset.included_event_ids != std::vector<std::u16string>{u"mixed:1"} ||
             !parsed_mixed) return 62;
         const auto& mixed_row = parsed_mixed.value();
-        if (mixed_row.tokens.size() != 12 ||
+        const llavon::ime::core::EncodingTables tables(LLAVON_TEST_TABLES_DIR);
+        const auto literal = tables.encode_literal(u"iPhone4.9%");
+        const auto answer_tokens = tables.encode_literal(mixed_record.answer);
+        const auto output_start = mixed_row.tokens.size() - answer_tokens.size() - 1;
+        std::vector<std::int64_t> expected_weights(mixed_row.tokens.size(), 0);
+        expected_weights[output_start] = 1;
+        expected_weights[output_start + literal.size() + 1] = 1;
+        if (literal.size() >= 10 || mixed_row.tokens.back() != tables.eos_token_id() ||
             mixed_row.labels != mixed_row.tokens ||
-            mixed_row.attention_mask != std::vector<std::int64_t>(12, 1) ||
-            mixed_row.loss_weights !=
-                std::vector<std::int64_t>{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1} ||
+            mixed_row.attention_mask != std::vector<std::int64_t>(mixed_row.tokens.size(), 1) ||
+            mixed_row.loss_weights != expected_weights ||
             mixed_row.candidate_masks.size() != mixed_row.tokens.size() ||
-            !mixed_row.candidate_masks[7] || mixed_row.candidate_masks[8] ||
-            mixed_row.candidate_masks[9] || mixed_row.candidate_masks[10] ||
-            !mixed_row.candidate_masks[11]) return 63;
-        const auto token_directory =
-            std::filesystem::path(LLAVON_TEST_TABLES_DIR) / L"tokens";
-        const auto characters = rfl::json::load<
-            std::unordered_map<std::string, std::int64_t>>(
-                (token_directory / L"chars.json").string()).value();
-        const auto special = rfl::json::load<
-            std::unordered_map<std::string, std::int64_t>>(
-                (token_directory / L"special_tokens.json").string()).value();
-        const auto fixed_token = [&](std::string_view character) {
-            const auto found = characters.find(std::string(character));
-            return found == characters.end() ? special.at("<UNK>") : found->second;
-        };
-        if (mixed_row.tokens[2] != fixed_token("，") ||
-            mixed_row.tokens[3] != fixed_token("a") ||
-            mixed_row.tokens[4] != fixed_token("2") ||
-            mixed_row.tokens[8] != mixed_row.tokens[2] ||
-            mixed_row.tokens[9] != mixed_row.tokens[3] ||
-            mixed_row.tokens[10] != mixed_row.tokens[4]) return 64;
+            !std::equal(answer_tokens.begin(), answer_tokens.end(),
+                mixed_row.tokens.begin() + static_cast<std::ptrdiff_t>(output_start)) ||
+            !mixed_row.candidate_masks[output_start] ||
+            !mixed_row.candidate_masks[output_start + literal.size() + 1]) return 63;
+        for (std::size_t index = 0; index < mixed_row.tokens.size(); ++index) {
+            if (expected_weights[index] == 0 && mixed_row.candidate_masks[index]) return 64;
+        }
         DeleteFileW(config_path.c_str());
         DeleteFileW(dataset_path.c_str());
         if (weighted.written != 2 || weighted.samples != 4 ||

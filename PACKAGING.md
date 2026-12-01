@@ -126,7 +126,7 @@ Toast 需要安裝程式建立的開始功能表捷徑，直接執行建置目�
     （Windows App SDK 執行階段 DLL 與資源）
   tables/
     bopomofo_char.json
-    tokens/
+    tokenizer-v2.json
   licenses/
 ```
 
