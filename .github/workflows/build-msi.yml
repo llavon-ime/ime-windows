@@ -111,7 +111,7 @@ jobs:
 
       - name: Bootstrap vcpkg
         shell: pwsh
-        run: ./vcpkg/bootstrap-vcpkg.bat -disableMetrics
+        run: ./cmake/BootstrapVcpkg.ps1
 
       - name: Configure
         id: configure
