@@ -4,6 +4,8 @@
 #include <shlobj.h>
 #include <winrt/base.h>
 
+#include "model_asset.hpp"
+
 #include "service/prediction_pipe_server.hpp"
 #include "service/amd_gpu_latency_boost.hpp"
 #include "candidate/candidate_ui.hpp"
@@ -44,7 +46,7 @@ struct TransientPassword {
     }
 };
 
-constexpr const wchar_t* kModelFilename = L"llavon-ime-llama-250m-Q4_K_M.gguf";
+constexpr const wchar_t* kModelFilename = llavon::service::model_asset::filename;
 constexpr const wchar_t* kModelPathEnv = L"LLAVON_IME_MODEL_PATH";
 constexpr const wchar_t* kTablesDirEnv = L"LLAVON_IME_TABLES_DIR";
 constexpr const wchar_t* kServiceInstanceMutexName = L"Local\\LlavonImeServiceInstance";

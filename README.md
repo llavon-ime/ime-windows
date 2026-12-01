@@ -129,7 +129,7 @@
 
 ## 模型與授權
 
-本專案預設使用 [`llavon-ime-llama-250m-Q4_K_M.gguf`](https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF/blob/main/llavon-ime-llama-250m-Q4_K_M.gguf)。模型以 GGUF 量化格式透過 llama.cpp 在本機執行；其他版本與相關資訊可在 [`llavon-ime-llama-250m-GGUF`](https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF) 模型頁查看。
+本專案預設使用 [`llavon-ime-v2-250m-Q4_K_M.gguf`](https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF/blob/main/llavon-ime-v2-250m-Q4_K_M.gguf)。模型以 GGUF 量化格式透過 llama.cpp 在本機執行；其他版本與相關資訊可在 [`llavon-ime-v2-250m-GGUF`](https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF) 模型頁查看。
 
 模型權重另依 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/deed.zh-hant) 授權，僅限非商業用途，使用或散布時須註明來源；此授權與本專案程式碼的 BSD 2-Clause License 分開適用。
 

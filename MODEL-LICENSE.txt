@@ -2,10 +2,10 @@ Llavon IME model license and attribution
 ========================================
 
 Model file:
-  llavon-ime-llama-250m-Q4_K_M.gguf
+  llavon-ime-v2-250m-Q4_K_M.gguf
 
 Model source:
-  https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF
+  https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF
 
 Creator and licensor:
   tony65535

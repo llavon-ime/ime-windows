@@ -10,6 +10,8 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(utf8cpp CONFIG REQUIRED)
 find_package(VulkanHeaders CONFIG REQUIRED)
 
+configure_file(src/service/model_asset.hpp.in generated/model_asset.hpp @ONLY)
+
 add_executable(llavon-ime-service
     src/assets/llavon_tray.jpg
     src/assets/llavon_tray.ico
@@ -77,6 +79,10 @@ target_compile_definitions(llavon-ime-model-installer PRIVATE
 target_compile_options(llavon-ime-model-installer PRIVATE /W4 /WX /utf-8 /await:strict)
 target_link_libraries(llavon-ime-model-installer PRIVATE
     Microsoft::CppWinRT WindowsApp bcrypt shell32)
+
+foreach(target llavon-ime-service llavon-ime-model-installer)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+endforeach()
 
 # Internal modules remain separate compilation units, linked into the service EXE.
 # OBJECT libraries also let desktop integration tests host the same implementation.

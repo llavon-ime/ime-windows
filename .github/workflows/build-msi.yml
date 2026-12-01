@@ -88,8 +88,8 @@ jobs:
         id: model
         shell: pwsh
         run: |
-          $metadataUrl = 'https://huggingface.co/api/models/tony65535/llavon-ime-llama-250m-GGUF/revision/main?blobs=true'
-          $modelFilename = 'llavon-ime-llama-250m-Q4_K_M.gguf'
+          $metadataUrl = 'https://huggingface.co/api/models/tony65535/llavon-ime-v2-250m-GGUF/revision/main?blobs=true'
+          $modelFilename = 'llavon-ime-v2-250m-Q4_K_M.gguf'
           $metadata = Invoke-RestMethod -Uri $metadataUrl
           $model = @($metadata.siblings | Where-Object rfilename -EQ $modelFilename)
 

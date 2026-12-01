@@ -1,0 +1,8 @@
+#pragma once
+
+namespace llavon::service::model_asset {
+
+inline constexpr wchar_t filename[] = L"@LLAVON_IME_MODEL_FILENAME@";
+inline constexpr wchar_t download_root[] = L"https://huggingface.co/@LLAVON_IME_MODEL_REPO@/resolve/";
+
+} // namespace llavon::service::model_asset
