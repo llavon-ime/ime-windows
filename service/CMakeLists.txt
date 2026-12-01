@@ -9,6 +9,7 @@ find_package(reflectcpp CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(utf8cpp CONFIG REQUIRED)
 find_package(VulkanHeaders CONFIG REQUIRED)
+find_package(yyjson CONFIG REQUIRED)
 
 add_executable(llavon-ime-service
     src/assets/llavon_tray.jpg
@@ -53,6 +54,13 @@ add_executable(llavon-ime-service
     src/service/tray_icon.hpp
     src/service/training_data_writer.cpp
     src/service/training_data_writer.hpp
+    src/service/training_database.hpp
+    src/service/training_data_access.hpp
+    src/service/training_data_exchange.cpp
+    src/service/training_data_exchange.hpp
+    src/service/training_data_exchange_codec.cpp
+    src/service/training_data_exchange_codec.hpp
+    src/service/training_data_exchange_internal.hpp
     src/service/winrt_http.hpp
     src/service/process_mta.hpp
     src/settings/update_checker.hpp
@@ -120,7 +128,7 @@ target_link_libraries(llavon-ime-ui PUBLIC
 target_link_libraries(llavon-ime-service PRIVATE
     llavon-ime-ui ime-core::ime-core llavon::debug-client llavon::ipc
     Microsoft::CppWinRT WindowsApp asio::asio Vulkan::Headers
-    reflectcpp::reflectcpp utf8cpp::utf8cpp unofficial-sodium::sodium
+    reflectcpp::reflectcpp yyjson::yyjson utf8cpp::utf8cpp unofficial-sodium::sodium
     unofficial::sqlite3::sqlite3 advapi32 bcrypt comctl32 d3d11 dwmapi dxgi
     gdi32 ole32 oleaut32 runtimeobject shell32 ws2_32)
 set_target_properties(llavon-ime-service PROPERTIES WIN32_EXECUTABLE YES)
@@ -263,36 +271,50 @@ if(BUILD_TESTING)
         src/service/lora_dataset_builder.hpp
         src/service/training_data_writer.cpp
         src/service/training_data_writer.hpp
+        src/service/training_data_exchange.cpp
+        src/service/training_data_exchange_codec.cpp
     )
-    target_compile_features(training-data-writer-tests PRIVATE cxx_std_23)
-    target_compile_definitions(training-data-writer-tests PRIVATE
-        WIN32_LEAN_AND_MEAN
-        NOMINMAX
-        UNICODE
-        _UNICODE
-        LLAVON_TEST_TABLES_DIR=L"${CMAKE_SOURCE_DIR}/ime-core/table"
-    )
-    target_compile_options(training-data-writer-tests PRIVATE
-        /W4
-        /WX
-        /utf-8
-        /permissive-
-    )
-    target_include_directories(training-data-writer-tests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    )
-    target_link_libraries(training-data-writer-tests PRIVATE
-        ime-core::ime-core
-        utf8::cpp
-        utf8cpp::utf8cpp
-        reflectcpp::reflectcpp
-        unofficial-sodium::sodium
-        unofficial::sqlite3::sqlite3
-        ole32
-        bcrypt
-        shell32
-    )
+    add_executable(training-data-exchange-tests
+        tests/training_data_exchange_tests.cpp
+        src/service/lora_dataset_builder.cpp
+        src/service/training_data_writer.cpp
+        src/service/training_data_exchange.cpp
+        src/service/training_data_exchange_codec.cpp)
+    foreach(training_test training-data-writer-tests training-data-exchange-tests)
+        set_target_properties(${training_test} PROPERTIES CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+        target_compile_features(${training_test} PRIVATE cxx_std_23)
+        target_compile_definitions(${training_test} PRIVATE
+            WIN32_LEAN_AND_MEAN
+            NOMINMAX
+            UNICODE
+            _UNICODE
+            LLAVON_TEST_TABLES_DIR=L"${CMAKE_SOURCE_DIR}/ime-core/table"
+        )
+        target_compile_options(${training_test} PRIVATE
+            /W4
+            /WX
+            /utf-8
+            /permissive-
+        )
+        target_include_directories(${training_test} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        )
+        target_link_libraries(${training_test} PRIVATE
+            ime-core::ime-core
+            utf8::cpp
+            utf8cpp::utf8cpp
+            reflectcpp::reflectcpp
+            yyjson::yyjson
+            unofficial-sodium::sodium
+            unofficial::sqlite3::sqlite3
+            ole32
+            bcrypt
+            shell32
+        )
+    endforeach()
     add_test(NAME training-data-writer COMMAND training-data-writer-tests)
+    add_test(NAME training-data-exchange COMMAND training-data-exchange-tests)
+    set_tests_properties(training-data-exchange PROPERTIES TIMEOUT 120)
 
     add_executable(winrt-http-tests
         tests/winrt_http_tests.cpp
