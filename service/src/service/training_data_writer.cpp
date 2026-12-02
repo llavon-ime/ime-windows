@@ -1,5 +1,8 @@
 #include "training_data_writer.hpp"
 #include "commit_crypto.hpp"
+#include "training_database.hpp"
+#include "training_data_access.hpp"
+#include "training_data_exchange_internal.hpp"
 
 #include <shlobj.h>
 #include <sqlite3.h>
@@ -20,7 +23,11 @@
 
 namespace llavon::service {
 namespace {
-
+using training_database::Database;
+using training_database::Statement;
+using training_database::column_text;
+using training_database::read_parameters;
+using training_database::throw_sqlite;
 
 constexpr wchar_t database_path_environment[] =
     L"LLAVON_IME_TRAINING_DATABASE_PATH";
@@ -54,121 +61,6 @@ std::filesystem::path default_database_path() {
     return std::filesystem::path(owned_path.get()) / default_directory_name /
            default_data_directory_name / default_filename;
 }
-
-[[noreturn]] void throw_sqlite(sqlite3* database, std::string_view operation) {
-    std::string message(operation);
-    message += ": ";
-    message += database ? sqlite3_errmsg(database) : "unable to open database";
-    throw std::runtime_error(message);
-}
-
-class Database final {
-public:
-    explicit Database(const std::filesystem::path& path) {
-        const std::string path_utf8 = utf8::utf16to8(path.u16string());
-        if (sqlite3_open_v2(path_utf8.c_str(), &handle_,
-                            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
-                                SQLITE_OPEN_FULLMUTEX,
-                            nullptr) != SQLITE_OK) {
-            const std::string message = handle_ ? sqlite3_errmsg(handle_)
-                                                : "unable to open database";
-            if (handle_) sqlite3_close(handle_);
-            handle_ = nullptr;
-            throw std::runtime_error(message);
-        }
-        sqlite3_busy_timeout(handle_, 3000);
-        execute("PRAGMA foreign_keys=ON");
-        execute("PRAGMA synchronous=NORMAL");
-    }
-
-    ~Database() {
-        if (handle_) sqlite3_close(handle_);
-    }
-
-    Database(const Database&) = delete;
-    Database& operator=(const Database&) = delete;
-
-    sqlite3* get() const noexcept { return handle_; }
-
-    void execute(const char* sql) const {
-        char* error = nullptr;
-        if (sqlite3_exec(handle_, sql, nullptr, nullptr, &error) != SQLITE_OK) {
-            std::string message = error ? error : sqlite3_errmsg(handle_);
-            sqlite3_free(error);
-            throw std::runtime_error(message);
-        }
-    }
-
-private:
-    sqlite3* handle_ = nullptr;
-};
-
-class Statement final {
-public:
-    Statement(sqlite3* database, const char* sql) : database_(database) {
-        if (sqlite3_prepare_v2(database, sql, -1, &statement_, nullptr) != SQLITE_OK) {
-            throw_sqlite(database, "prepare statement");
-        }
-    }
-
-    ~Statement() {
-        if (statement_) sqlite3_finalize(statement_);
-    }
-
-    Statement(const Statement&) = delete;
-    Statement& operator=(const Statement&) = delete;
-
-    sqlite3_stmt* get() const noexcept { return statement_; }
-
-    void bind_text(int index, std::string_view value) {
-        if (sqlite3_bind_text(statement_, index, value.data(),
-                              static_cast<int>(value.size()), SQLITE_TRANSIENT) != SQLITE_OK) {
-            throw_sqlite(database_, "bind text");
-        }
-    }
-
-    void bind_integer(int index, sqlite3_int64 value) {
-        if (sqlite3_bind_int64(statement_, index, value) != SQLITE_OK) {
-            throw_sqlite(database_, "bind integer");
-        }
-    }
-
-    void bind_real(int index, double value) {
-        if (sqlite3_bind_double(statement_, index, value) != SQLITE_OK) {
-            throw_sqlite(database_, "bind real");
-        }
-    }
-
-    void bind_null(int index) {
-        if (sqlite3_bind_null(statement_, index) != SQLITE_OK) {
-            throw_sqlite(database_, "bind null");
-        }
-    }
-
-    void execute() {
-        if (sqlite3_step(statement_) != SQLITE_DONE) {
-            throw_sqlite(database_, "execute statement");
-        }
-    }
-
-    bool next() {
-        const int result = sqlite3_step(statement_);
-        if (result == SQLITE_ROW) return true;
-        if (result == SQLITE_DONE) return false;
-        throw_sqlite(database_, "read row");
-    }
-
-    void reset() {
-        if (sqlite3_reset(statement_) != SQLITE_OK ||
-            sqlite3_clear_bindings(statement_) != SQLITE_OK) {
-            throw_sqlite(database_, "reset statement");
-        }
-    }
-
-private:
-    sqlite3* database_ = nullptr;
-    sqlite3_stmt* statement_ = nullptr;
-};
 
 void append_json_string(std::string& output, std::string_view value) {
     output.push_back('"');
@@ -266,8 +158,6 @@ bool has_bopomofo_input(const RawCommitEvent& event) {
         return has_bopomofo(entry.reading);
     });
 }
-
-std::string column_text(sqlite3_stmt* statement, int column);
 
 bool has_bopomofo_annotation(std::string_view padding_json) {
     try {
@@ -433,6 +323,7 @@ void initialize_database(const std::filesystem::path& path) {
         database.execute(
             "UPDATE training_commits SET training_state='pending' "
             "WHERE training_state='trained'");
+        training_exchange::initialize_schema(database);
         std::vector<std::pair<sqlite3_int64, std::filesystem::path>> prior_requests;
         {
             Statement runs(database.get(),
@@ -486,13 +377,6 @@ void initialize_database(const std::filesystem::path& path) {
     }
 }
 
-std::string column_text(sqlite3_stmt* statement, int column) {
-    const auto* value = sqlite3_column_text(statement, column);
-    if (!value) return {};
-    return std::string(reinterpret_cast<const char*>(value),
-                       static_cast<std::size_t>(sqlite3_column_bytes(statement, column)));
-}
-
 constexpr std::string_view eligible_commits_cte =
     "WITH RECURSIVE lineage(id, parent_id) AS ("
     "SELECT id, parent_id FROM lora_training_runs WHERE id=?1 "
@@ -522,6 +406,7 @@ TrainingDataWriter::TrainingDataWriter(
     std::chrono::steady_clock::duration staging_window)
     : database_path_(database_path ? std::move(*database_path)
                                    : default_database_path()),
+      training_activity_(std::make_shared<TrainingDataActivity>()),
       staging_window_(staging_window) {
     if (staging_window_ <= std::chrono::steady_clock::duration::zero()) {
         throw std::invalid_argument("staging window must be positive");
@@ -646,19 +531,6 @@ void TrainingDataWriter::publish_latest_available_count() noexcept {
     }
 }
 
-namespace {
-commit_crypto::PublicParameters read_parameters(Database& database) {
-    Statement select(database.get(), "SELECT version,salt,public_key FROM commit_protection WHERE id=1");
-    if (!select.next() || sqlite3_column_int(select.get(), 0) != 1) {
-        throw std::runtime_error("commit password is not configured");
-    }
-    commit_crypto::PublicParameters parameters;
-    commit_crypto::unhex(column_text(select.get(), 1), parameters.salt);
-    commit_crypto::unhex(column_text(select.get(), 2), parameters.key);
-    return parameters;
-}
-}
-
 TrainingDataWriter::ProtectionStatus TrainingDataWriter::protection_status() const {
     Database database(database_path_);
     Statement select(database.get(), "SELECT enabled FROM commit_protection WHERE id=1");
@@ -686,6 +558,8 @@ void TrainingDataWriter::set_recording_enabled(bool enabled) {
 }
 
 void TrainingDataWriter::reset_conversation_data() {
+    std::unique_lock activity_lock(training_activity_->mutex);
+    if (training_activity_->training_readers != 0) throw std::runtime_error("training data is in use by training");
     std::lock_guard protection_lock(protection_mutex_);
     recording_enabled_.store(false, std::memory_order_release);
     {
@@ -700,12 +574,16 @@ void TrainingDataWriter::reset_conversation_data() {
     database.execute("BEGIN IMMEDIATE");
     try {
         database.execute("DELETE FROM training_commits");
+        database.execute("DELETE FROM training_exports");
+        database.execute(
+            "UPDATE training_exchange_identity SET source_id=lower(hex(randomblob(32))) WHERE id=1");
         database.execute("DELETE FROM commit_protection");
         database.execute("COMMIT");
     } catch (...) {
         try { database.execute("ROLLBACK"); } catch (...) {}
         throw;
     }
+    activity_lock.unlock();
     publish_pending_delta(-static_cast<std::ptrdiff_t>(pending_count()));
     database.execute("VACUUM");
     if (sqlite3_wal_checkpoint_v2(database.get(), nullptr, SQLITE_CHECKPOINT_TRUNCATE,
@@ -859,13 +737,18 @@ std::size_t TrainingDataWriter::available_count(std::int64_t base_run_id) const 
 
 bool TrainingDataWriter::delete_pending(std::u16string_view event_id) noexcept {
     try {
+        std::unique_lock activity_lock(training_activity_->mutex);
+        if (training_activity_->training_readers != 0) return false;
         Database database(database_path_);
         database.execute("PRAGMA secure_delete=ON");
-        Statement remove(database.get(),
-            "DELETE FROM training_commits WHERE event_id=? AND training_state='pending'");
-        remove.bind_text(1, utf8::utf16to8(std::u16string(event_id)));
-        remove.execute();
-        if (sqlite3_changes(database.get()) != 1) return false;
+        training_database::Transaction transaction(database);
+        Statement select(database.get(),
+            "SELECT id FROM training_commits WHERE event_id=? AND training_state='pending'");
+        select.bind_text(1, utf8::utf16to8(std::u16string(event_id)));
+        if (!select.next()) return false;
+        training_exchange::retire_or_delete(database, sqlite3_column_int64(select.get(), 0));
+        transaction.commit();
+        activity_lock.unlock();
         publish_latest_available_count();
         return true;
     } catch (const std::exception& error) {
@@ -878,6 +761,8 @@ bool TrainingDataWriter::exclude_unselected(
     const std::vector<std::u16string>& selected_event_ids,
     const std::vector<std::u16string>& reviewed_event_ids) noexcept {
     try {
+        std::unique_lock activity_lock(training_activity_->mutex);
+        if (training_activity_->training_readers != 0) return false;
         Database database(database_path_);
         database.execute("BEGIN IMMEDIATE");
         try {
@@ -911,6 +796,7 @@ bool TrainingDataWriter::exclude_unselected(
                 "AND event_id IN (SELECT event_id FROM reviewed_training_events) "
                 "AND event_id NOT IN (SELECT event_id FROM selected_training_events)");
             database.execute("COMMIT");
+            activity_lock.unlock();
             publish_latest_available_count();
             return true;
         } catch (...) {

@@ -152,6 +152,87 @@ context 針對同一筆最新送出立即按下 Backspace，該筆暫存內容�
 執行，因此訓練資料的 I/O 不會出現在推論路徑上。此預覽版結構刻意不匯入先前的
 JSONL 原型資料。
 
+## 提交記錄 JSON 匯出與匯入（後端 API）
+
+`TrainingDataWriter` 提供同步的 `export_training_data(password, event_ids)`、
+`preview_training_data_import(json, password, tables_directory)` 與
+`import_training_data(json, password, tables_directory)`。這些操作應在工作執行緒
+呼叫，目前未接設定 UI 或 IPC。匯出回傳 UTF-8 明文 JSON，檔案讀寫由呼叫端負責；
+密碼只用於本機驗證及解密，不包含在 JSON 中。
+
+未提供匯出 ID 時，匯出所有仍有效的記錄，包含 excluded 和已有訓練關聯的記錄；
+提供 ID 時，任何不存在、已退役或重複的 ID 都會使整次匯出失敗。
+尚在十秒暫存視窗內的送出不屬於已儲存記錄，不會被提前確認或匯出。
+
+格式版本 1 的結構如下；三個識別欄位的示意文字需保留為實際匯出值：
+
+```json
+{
+  "format_version": 1,
+  "source_id": "保留匯出的來源識別",
+  "export_id": "保留匯出的批次識別",
+  "records": [
+    {
+      "event_id": "session:123",
+      "version": "保留匯出的原始版本識別",
+      "action": "keep",
+      "content": {
+        "context": "我們明天一起去",
+        "answer": "公園",
+        "padding": [
+          {"syllable": "ㄍㄨㄥ", "tone": 1},
+          {"syllable": "ㄩㄢ", "tone": 2}
+        ],
+        "revice": false
+      }
+    }
+  ]
+}
+```
+
+外部工具只能修改 `action` 與 `content`。`keep` 不變更原資料；`modify` 以完整
+`content` 更新，不能省略欄位；`delete` 明確刪除該筆。未出現在匯入 JSON 中的記錄
+完全不處理，空的 `records` 也不會刪除任何資料。`keep`、`delete` 的內容必須與
+原始匯出相同，避免工具改寫內容卻未標示 `modify`。
+通過驗證但內容沒有變化的 `modify` 計入 kept，不重新加密或建立新訓練版本。
+
+`revice` 延用資料庫欄位名稱，表示曾手動選字，不是資料版本或「已修正」。
+`padding` 的項目只能是 `syllable` 加整數 `tone`（1–5）、`literal` 或
+`rawReading` 三者之一。原本不完整的記錄可以保留或刪除；修改後必須可訓練：
+答案的 Unicode scalar 數量須與 padding 一致、literal 須逐字相符、每個完整注音
+須在目前字表中包含對應答案的可用 token，且至少有一個完整注音，不能含
+`rawReading`。顯示用 `reading` 會從 padding 重建。API 未接收模型設定，因此模型
+vocabulary size 與最大序列長度仍由既有資料集建立流程檢查。
+
+解析器拒絕未知／重複欄位、重複 ID、缺少動作、不正確型別、非法 UTF-8、嵌入 NUL、
+尾隨內容及未支援的格式版本。每份 JSON 上限 64 MiB／100,000 筆，每個前文或答案
+上限 256 KiB，每筆 padding 上限 4,096 項；資料過大時以指定 ID 分批匯出。
+
+本機快照只儲存識別及指紋，不另存對話明文；內容指紋使用解鎖金鑰計算，避免明文
+短句的未加密雜湊洩漏。匯入會核對來源、匯出成員及原始版本。資料自匯出後被修改，
+或 ID 不屬於該批次時，回傳 issue，整批不套用。缺少的記錄不會重新建立：`modify`
+回報衝突，`keep`／`delete` 計入 `already_missing`。
+
+預覽的 `applied` 永遠為 false；`valid()` 表示沒有記錄層級 issue。正式匯入會在
+同一寫入交易內重新檢查全部記錄，任一 issue 或 SQL 錯誤都不寫入任何變更。
+結果中的 kept／modified／deleted 是計畫筆數，須搭配 `applied` 判斷是否已套用。
+格式、來源、密碼、字表載入及 I/O／SQL 錯誤會拋出例外；診斷不含對話內容。
+
+每筆成功的 modify／delete 都有重播識別；相同請求再次匯入計入 `already_applied`，
+不會再次修改。已套用的同一筆匯出資料若改成另一項操作，須重新匯出；未處理的
+其他記錄仍可分批匯入。重設對話資料會清除快照及更新來源識別，使舊匯出失效。
+
+沒有訓練關聯的記錄可直接修改或實體刪除。已有 `lora_run_commits` 關聯或舊版使用
+情況不明的記錄會保留原始加密內容及歷史關聯；刪除時退役並排除後續使用，修改時
+退役原記錄並建立 pending 新版本，以 `revision_of` 指回原記錄。
+結果的 `replacements` 提供新舊事件 ID 對照，未來匯出只包含新版本。
+這不會改變已訓練模型的內容。
+
+訓練管理器從讀取記錄到完成／失敗／取消持有 `TrainingDataLease`，期間禁止匯入
+套用、單筆刪除、排除或重設。直接整合後端的呼叫者也應持有該 lease；它可移交給
+工作執行緒，並以 RAII 釋放。此協調針對同一個 `TrainingDataWriter` 實例，資料庫
+交易另負責跨連線的原子性。
+
 ## AMD 筆電 GPU Boost 驗證
 
 1. 在設定中選擇 AMD Vulkan 推論裝置，並確認目前 runtime 回報已啟用 GPU
