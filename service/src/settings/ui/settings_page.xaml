@@ -183,6 +183,34 @@
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="關閉 她 / 它 / 牠"
+                  Style="{StaticResource SettingsCardHeaderStyle}"/>
+              <TextBlock Text="開啟後，優先將這三個字以外排名最高的字放在第一位，其餘候選維持原本順序。"
+                  Style="{StaticResource SettingsCaptionStyle}"/>
+              <TextBlock x:Name="PronounVariantPreferenceNote"
+                  Style="{StaticResource SettingsErrorStyle}"
+                  Visibility="Collapsed"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1"
+                Orientation="Horizontal"
+                HorizontalAlignment="Right"
+                Spacing="12">
+              <TextBlock x:Name="PronounVariantPreferenceToggleState"
+                  Style="{StaticResource SettingsToggleStateStyle}"/>
+              <ToggleSwitch x:Name="PronounVariantPreferenceToggle"
+                  MinWidth="0"
+                  Style="{StaticResource SettingsToggleStyle}"
+                  AutomationProperties.Name="關閉 她 / 它 / 牠"/>
+            </StackPanel>
+          </Grid>
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+          <Grid ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
               <TextBlock Text="工作列圖示顏色"
                   Style="{StaticResource SettingsCardHeaderStyle}"/>
               <TextBlock x:Name="TaskbarIconColorNote"

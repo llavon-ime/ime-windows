@@ -323,7 +323,7 @@ int main(int argc, char* argv[]) {
         llavon::service::PredictionPipeServer server(
             std::move(core), candidate_ui, custom_names,
             std::move(training_data),
-            user_settings.gpu_boost_enabled);
+            user_settings.gpu_boost_enabled, user_settings.prefer_non_pronoun_variants);
 
         // These outlive the server thread, including when settings initialization throws.
         std::unique_ptr<llavon::settings::SettingsUi> settings_ui;
@@ -394,6 +394,7 @@ int main(int argc, char* argv[]) {
         }
         settings.shift_space_width_toggle_enabled = user_settings.shift_space_width_toggle_enabled;
         settings.immediate_conversion_enabled = user_settings.immediate_conversion_enabled;
+        settings.prefer_non_pronoun_variants = user_settings.prefer_non_pronoun_variants;
         settings.taskbar_icon_color = user_settings.taskbar_icon_color;
         settings.gpu_boost_enabled = user_settings.gpu_boost_enabled;
         settings.major_update_notifications_enabled =
@@ -490,6 +491,15 @@ int main(int argc, char* argv[]) {
         };
         settings.actions.save_immediate_conversion = [](bool enabled) {
             return llavon::service::save_immediate_conversion_setting(enabled);
+        };
+        settings.actions.save_pronoun_variant_preference = [&server](bool enabled) {
+            try {
+                if (!llavon::service::save_pronoun_variant_preference_setting(enabled)) return false;
+                server.set_pronoun_variant_preference(enabled);
+                return true;
+            } catch (...) {
+                return false;
+            }
         };
         settings.actions.save_taskbar_icon_color = [](llavon::service::TaskbarIconColor color) {
             return llavon::service::save_taskbar_icon_color_setting(color);

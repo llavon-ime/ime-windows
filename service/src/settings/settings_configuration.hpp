@@ -76,6 +76,7 @@ struct SettingsActions {
     std::function<bool(const std::vector<CustomNameOption>&)> save_custom_names;
     std::function<bool(bool)> save_width_toggle;
     std::function<bool(bool)> save_immediate_conversion;
+    std::function<bool(bool)> save_pronoun_variant_preference;
     std::function<bool(bool)> save_gpu_boost;
     std::function<bool(bool)> save_update_notifications;
     std::function<bool(TaskbarIconColor)> save_taskbar_icon_color;
@@ -103,6 +104,7 @@ struct SettingsConfiguration {
     std::vector<CustomNameOption> custom_names;
     bool shift_space_width_toggle_enabled = false;
     bool immediate_conversion_enabled = false;
+    bool prefer_non_pronoun_variants = false;
     bool gpu_boost_enabled = true;
     bool major_update_notifications_enabled = true;
     TaskbarIconColor taskbar_icon_color = TaskbarIconColor::system;

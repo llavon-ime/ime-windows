@@ -180,6 +180,22 @@ bool save_immediate_conversion_setting(bool enabled) noexcept {
     }
 }
 
+bool save_pronoun_variant_preference_setting(bool enabled) noexcept {
+    try {
+        std::lock_guard lock(settings_mutex);
+        auto settings = load_settings_unlocked();
+        settings.prefer_non_pronoun_variants = enabled;
+        return save_settings_unlocked(settings);
+    } catch (const std::exception& error) {
+        std::clog << "[SRV] unable to save pronoun variant preference setting: "
+                  << error.what() << '\n';
+        return false;
+    } catch (...) {
+        std::clog << "[SRV] unable to save pronoun variant preference setting\n";
+        return false;
+    }
+}
+
 bool save_gpu_boost_setting(bool enabled) noexcept {
     try {
         std::lock_guard lock(settings_mutex);

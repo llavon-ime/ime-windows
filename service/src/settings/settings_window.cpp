@@ -963,6 +963,15 @@ void SettingsWindow::build_page() {
                    configuration_.actions.save_immediate_conversion(enabled);
         },
         L"無法儲存轉換顯示設定，請稍後再試。");
+    bind_setting_toggle(
+        named<ToggleSwitch>(shell_, L"PronounVariantPreferenceToggle"),
+        named<TextBlock>(shell_, L"PronounVariantPreferenceNote"),
+        configuration_.prefer_non_pronoun_variants,
+        [this](bool enabled) {
+            return configuration_.actions.save_pronoun_variant_preference &&
+                   configuration_.actions.save_pronoun_variant_preference(enabled);
+        },
+        L"無法儲存代名詞預測設定，請稍後再試。");
     bind_taskbar_icon_color(
         named<ComboBox>(shell_, L"TaskbarIconColor"), named<TextBlock>(shell_, L"TaskbarIconColorNote"),
         configuration_.taskbar_icon_color,
@@ -1073,7 +1082,8 @@ void SettingsWindow::build_page() {
         begin_update_install(ReleaseChannel::rolling);
     });
     for (const std::wstring name : {L"GpuBoostToggle", L"FullWidthToggle",
-                                    L"ImmediateConversionToggle", L"EncryptedRecording",
+                                    L"ImmediateConversionToggle", L"PronounVariantPreferenceToggle",
+                                    L"EncryptedRecording",
                                     L"UpdateNotificationsToggle"}) {
         bind_toggle_state(named<ToggleSwitch>(shell_, name.c_str()),
                           named<TextBlock>(shell_, (name + L"State").c_str()));

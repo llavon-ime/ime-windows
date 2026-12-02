@@ -51,6 +51,7 @@ add_executable(llavon-ime-service
     src/service/user_settings_codec.cpp
     src/service/user_settings_codec.hpp
     src/service/prediction_pipe_server.hpp
+    src/service/prediction_ranking.hpp
     src/service/tray_icon.cpp
     src/service/tray_icon.hpp
     src/service/training_data_writer.cpp
@@ -154,6 +155,21 @@ if(BUILD_TESTING)
     target_link_libraries(service-pipe-listener-tests PRIVATE llavon::ipc asio::asio ws2_32)
     add_test(NAME service-pipe-listener COMMAND service-pipe-listener-tests)
     set_tests_properties(service-pipe-listener PROPERTIES TIMEOUT 20)
+
+    # Uses a deterministic test implementation of the core API, not a GGUF or GPU.
+    add_executable(service-prediction-pipe-tests tests/prediction_pipe_tests.cpp
+        src/service/custom_name_matcher.cpp)
+    target_compile_features(service-prediction-pipe-tests PRIVATE cxx_std_23)
+    target_compile_definitions(service-prediction-pipe-tests PRIVATE
+        WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_compile_options(service-prediction-pipe-tests PRIVATE /W4 /WX /utf-8 /permissive-)
+    target_include_directories(service-prediction-pipe-tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/ime-core/include")
+    target_link_libraries(service-prediction-pipe-tests PRIVATE
+        llavon::ipc asio::asio Microsoft::CppWinRT WindowsApp ws2_32)
+    add_test(NAME service-prediction-pipe COMMAND service-prediction-pipe-tests)
+    set_tests_properties(service-prediction-pipe PROPERTIES TIMEOUT 20)
 
     add_executable(prediction-display-settings-tests
         tests/prediction_display_settings_tests.cpp

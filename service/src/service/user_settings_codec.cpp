@@ -35,6 +35,7 @@ struct SettingsDocument {
     std::vector<CustomNameDocument> custom_names;
     bool shift_space_width_toggle_enabled = false;
     bool immediate_conversion_enabled = false;
+    bool prefer_non_pronoun_variants = false;
     bool gpu_boost_enabled = true;
     bool major_update_notifications_enabled = true;
     std::string taskbar_icon_color = "system";
@@ -128,6 +129,7 @@ std::optional<UserSettings> decode(std::string_view json) {
         .shift_space_width_toggle_enabled =
             document.shift_space_width_toggle_enabled,
         .immediate_conversion_enabled = document.immediate_conversion_enabled,
+        .prefer_non_pronoun_variants = document.prefer_non_pronoun_variants,
         .gpu_boost_enabled = document.gpu_boost_enabled,
         .major_update_notifications_enabled =
             document.major_update_notifications_enabled,
@@ -169,6 +171,7 @@ std::string encode(const UserSettings& settings) {
         .shift_space_width_toggle_enabled =
             settings.shift_space_width_toggle_enabled,
         .immediate_conversion_enabled = settings.immediate_conversion_enabled,
+        .prefer_non_pronoun_variants = settings.prefer_non_pronoun_variants,
         .gpu_boost_enabled = settings.gpu_boost_enabled,
         .major_update_notifications_enabled =
             settings.major_update_notifications_enabled,

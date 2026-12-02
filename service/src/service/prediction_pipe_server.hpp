@@ -27,6 +27,7 @@
 #include "candidate_pipe_server.hpp"
 #include "custom_name_matcher.hpp"
 #include "gpu_latency_boost.hpp"
+#include "prediction_ranking.hpp"
 #include "training_data_writer.hpp"
 
 namespace llavon::service {
@@ -283,9 +284,10 @@ public:
     static constexpr std::size_t capacity = 1;
 
     SessionLru(asio::any_io_executor executor, std::shared_ptr<llavon::ime::core::Core> core,
-               bool gpu_boost_enabled)
+               bool gpu_boost_enabled, bool prefer_non_pronoun_variants = false)
         : core_(std::move(core)), gpu_activity_(std::move(executor)),
-          gpu_boost_enabled_(gpu_boost_enabled) {
+          gpu_boost_enabled_(gpu_boost_enabled),
+          prefer_non_pronoun_variants_(prefer_non_pronoun_variants) {
         if (!core_) {
             throw std::invalid_argument("inference core is required");
         }
@@ -320,6 +322,14 @@ public:
         }
         gpu_boost_enabled_ = enabled;
         gpu_activity_.set_enabled(enabled);
+    }
+
+    void set_pronoun_variant_preference(bool enabled) noexcept {
+        prefer_non_pronoun_variants_ = enabled;
+    }
+
+    bool prefer_non_pronoun_variants() const noexcept {
+        return prefer_non_pronoun_variants_;
     }
 
     void ready() noexcept {
@@ -388,6 +398,7 @@ private:
     std::shared_ptr<llavon::ime::core::Core> core_;
     GpuActivityLease gpu_activity_;
     bool gpu_boost_enabled_ = true;
+    bool prefer_non_pronoun_variants_ = false;
     bool boost_backend_initialized_ = false;
     std::list<ClientId> recency_;
     std::unordered_map<ClientId, Entry> sessions_;
@@ -455,7 +466,9 @@ inline asio::awaitable<void> handle_client(
     std::shared_ptr<TrainingDataWriter> training_data,
     std::string collection_session_id,
     SessionLru::ClientId client_id) {
-    ClientSession client_session(std::move(inference), std::move(sessions), client_id);
+    // The prediction callback below also owns sessions; keep this shared owner
+    // alive instead of capturing a moved-from shared_ptr on every Predict.
+    ClientSession client_session(std::move(inference), sessions, client_id);
     std::uint64_t latest_commit_token = 0;
 
     while (true) {
@@ -575,9 +588,12 @@ inline asio::awaitable<void> handle_client(
         bool ok = false;
         try {
             results = co_await client_session.run(
-                [context = std::move(context), padding = std::move(padding)](
+                [context = std::move(context), padding = std::move(padding), sessions](
                     llavon::ime::core::Session& session) {
-                    return session.predict(context, padding);
+                    auto predictions = session.predict(context, padding);
+                    if (sessions->prefer_non_pronoun_variants())
+                        apply_pronoun_variant_preference(predictions);
+                    return predictions;
                 });
             for (std::size_t index = 0;
                  index < results.size() && index < custom_name_replacements.size(); ++index) {
@@ -641,9 +657,10 @@ public:
     PredictionPipeServer(std::shared_ptr<llavon::ime::core::Core> core,
         candidate::CandidateUi& candidate_ui, std::shared_ptr<CustomNameMatcher> custom_names,
         std::shared_ptr<TrainingDataWriter> training_data,
-        bool gpu_boost_enabled = true)
+        bool gpu_boost_enabled = true, bool prefer_non_pronoun_variants = false)
         : sessions_(std::make_shared<prediction_pipe::SessionLru>(
-              inference_.get_executor(), std::move(core), gpu_boost_enabled)),
+              inference_.get_executor(), std::move(core), gpu_boost_enabled,
+              prefer_non_pronoun_variants)),
           candidate_ui_(candidate_ui), custom_names_(std::move(custom_names)),
           training_data_(std::move(training_data)) {
         if (!custom_names_ || !training_data_) {
@@ -678,6 +695,12 @@ public:
             }
         }
         return result.get();
+    }
+
+    void set_pronoun_variant_preference(bool enabled) {
+        asio::post(inference_, [sessions = sessions_, enabled] {
+            sessions->set_pronoun_variant_preference(enabled);
+        });
     }
 
     void set_gpu_boost_enabled(bool enabled) {
