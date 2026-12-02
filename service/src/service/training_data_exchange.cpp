@@ -6,10 +6,13 @@
 #include <ime-core/encoding_tables.hpp>
 #include <rfl/json.hpp>
 #include <utf8/cpp20.h>
+#include <windows.h>
 
 #include <memory>
+#include <fstream>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 
@@ -369,6 +372,32 @@ std::string TrainingDataWriter::export_training_data(
     (void)parse_document(json);
     transaction.commit();
     return json;
+}
+
+void TrainingDataWriter::export_training_data_to_file(
+    std::string_view password, const std::filesystem::path& destination) const {
+    struct ExportFile {
+        std::filesystem::path temporary;
+        std::string json;
+        ~ExportFile() {
+            if (!json.empty()) SecureZeroMemory(json.data(), json.size());
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+        }
+    };
+    auto temporary = destination;
+    temporary += "." + training_exchange::random_id() + ".tmp";
+    ExportFile file{std::move(temporary), export_training_data(password)};
+    std::ofstream output;
+    output.exceptions(std::ios::badbit | std::ios::failbit);
+    output.open(file.temporary, std::ios::binary | std::ios::trunc);
+    output.write(file.json.data(), static_cast<std::streamsize>(file.json.size()));
+    output.close();
+    if (!MoveFileExW(file.temporary.c_str(), destination.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        throw std::system_error(static_cast<int>(GetLastError()),
+                                std::system_category(), "save training data export");
+    }
 }
 
 TrainingDataImportResult TrainingDataWriter::preview_training_data_import(

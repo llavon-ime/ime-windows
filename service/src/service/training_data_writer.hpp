@@ -114,6 +114,9 @@ public:
     std::string export_training_data(
         std::string_view password,
         const std::vector<std::u16string>& event_ids = {}) const;
+    // Replace the destination only after the complete UTF-8 JSON is written.
+    void export_training_data_to_file(
+        std::string_view password, const std::filesystem::path& destination) const;
     TrainingDataImportResult preview_training_data_import(
         std::string_view json, std::string_view password,
         const std::filesystem::path& tables_directory) const;

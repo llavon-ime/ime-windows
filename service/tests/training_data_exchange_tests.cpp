@@ -5,12 +5,14 @@
 
 #include <rfl/json.hpp>
 #include <utf8/cpp20.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <source_location>
 #include <stdexcept>
@@ -166,7 +168,7 @@ void round_trip_and_explicit_actions() {
     const auto config = fixture.path.parent_path() / "config.json";
     {
         std::ofstream output(config, std::ios::binary);
-        output << R"({"vocab_size":20000,"max_position_embeddings":384})";
+        output << R"({"vocab_size":32768,"max_position_embeddings":384})";
     }
     const auto dataset = write_lora_numeric_dataset(
         fixture.writer->pending_records({u"modify"}, password), tables_directory,
@@ -183,6 +185,51 @@ void round_trip_and_explicit_actions() {
     empty.records.clear();
     require(fixture.apply(empty).valid() && fixture.scalar("SELECT COUNT(*) FROM training_commits") == 3,
             "empty records never imply deletion");
+}
+
+void file_export() {
+    Fixture fixture;
+    fixture.seed("pending");
+    fixture.seed("trained");
+    fixture.seed("excluded");
+    fixture.train(u"trained");
+    require(fixture.writer->exclude_unselected({}, {u"excluded"}), "excluded fixture prepared");
+    const auto destination = fixture.path.parent_path() / L"\u8a13\u7df4\u8cc7\u6599.json";
+    const auto read = [&] {
+        std::ifstream input(destination, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    };
+    {
+        std::ofstream output(destination, std::ios::binary);
+        output << "existing file";
+    }
+    rejects([&] { fixture.writer->export_training_data_to_file("wrong", destination); },
+            "wrong password blocks file export");
+    require(read() == "existing file", "failed authentication preserves the destination");
+    fixture.writer->export_training_data_to_file(password, destination);
+    const auto json = read();
+    const auto document = exchange::parse_document(json);
+    require(document.records.size() == 3, "file export includes pending, trained and excluded records");
+    require(std::ranges::all_of(document.records, [](const auto& record) {
+        return record.action == "keep" && record.content.answer == "公園";
+    }), "file contains the exchange format and UTF-8 content");
+    const auto handle = CreateFileW(destination.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(handle != INVALID_HANDLE_VALUE, "destination locked against replacement");
+    {
+        const std::unique_ptr<void, decltype(&CloseHandle)> lock(handle, CloseHandle);
+        rejects([&] { fixture.writer->export_training_data_to_file(password, destination); },
+                "replacement failure is reported");
+    }
+    require(read() == json, "failed replacement preserves the complete existing file");
+    rejects([&] {
+        fixture.writer->export_training_data_to_file(password, destination.parent_path() / "missing" / "data.json");
+    }, "invalid destination fails cleanly");
+    for (const auto& entry : std::filesystem::directory_iterator(destination.parent_path())) {
+        require(entry.path().extension() != ".tmp", "file export leaves no plaintext temporary file");
+    }
+    require(fixture.writer->import_training_data(json, password, tables_directory).kept == 3,
+            "saved export retains its database snapshot identity");
 }
 
 void malformed_json() {
@@ -440,6 +487,7 @@ void selection_and_state_changes() {
 int main() {
     try {
         round_trip_and_explicit_actions();
+        file_export();
         malformed_json();
         semantic_validation_and_atomicity();
         identity_and_version_conflicts();

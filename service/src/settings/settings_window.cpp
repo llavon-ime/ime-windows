@@ -82,6 +82,30 @@ constexpr double body_text_size = 14;
 constexpr double caption_text_size = 12;
 constexpr std::size_t training_page_size = 100;
 
+std::optional<std::filesystem::path> training_export_destination(HWND owner) {
+    winrt::com_ptr<IFileSaveDialog> dialog;
+    winrt::check_hresult(CoCreateInstance(CLSID_FileSaveDialog, nullptr,
+        CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.put())));
+    DWORD options = 0;
+    winrt::check_hresult(dialog->GetOptions(&options));
+    winrt::check_hresult(dialog->SetOptions(options | FOS_FORCEFILESYSTEM |
+        FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT | FOS_STRICTFILETYPES | FOS_DONTADDTORECENT));
+    const COMDLG_FILTERSPEC filters[] = {{L"JSON 訓練資料 (*.json)", L"*.json"}};
+    winrt::check_hresult(dialog->SetFileTypes(static_cast<UINT>(std::size(filters)), filters));
+    winrt::check_hresult(dialog->SetDefaultExtension(L"json"));
+    winrt::check_hresult(dialog->SetFileName(L"llavon-training-data.json"));
+    winrt::check_hresult(dialog->SetTitle(L"匯出訓練資料"));
+    const auto shown = dialog->Show(owner);
+    if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return std::nullopt;
+    winrt::check_hresult(shown);
+    winrt::com_ptr<IShellItem> item;
+    winrt::check_hresult(dialog->GetResult(item.put()));
+    PWSTR selected_path = nullptr;
+    winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &selected_path));
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owned_path(selected_path, CoTaskMemFree);
+    return std::filesystem::path(owned_path.get());
+}
+
 // The pinned C++/WinRT version has no resume_foreground overload for WinUI's
 // DispatcherQueue. Always enqueue so XAML event dispatch can unwind first.
 struct ResumeOnDispatcher {
@@ -1416,6 +1440,7 @@ void SettingsWindow::show_lora_training_dialog() {
         Grid overlay{nullptr};
         ContentControl content{nullptr};
         TextBlock title{nullptr};
+        Border primary_button_host{nullptr};
         Button primary_button{nullptr};
         Button secondary_button{nullptr};
         std::vector<TrainingDataOption> items;
@@ -1430,6 +1455,8 @@ void SettingsWindow::show_lora_training_dialog() {
         Button next_page{nullptr};
         ToggleSwitch only_manually_selected{nullptr};
         Button training_data_button{nullptr};
+        Button export_training_data_button{nullptr};
+        TextBlock export_training_data_status{nullptr};
         Button training_base_button{nullptr};
         TextBlock training_base_summary{nullptr};
         ComboBox training_base{nullptr};
@@ -1534,6 +1561,7 @@ void SettingsWindow::show_lora_training_dialog() {
     const auto dialog_root = state->overlay.as<FrameworkElement>();
     state->content = named<ContentControl>(dialog_root, L"DialogContent");
     state->title = named<TextBlock>(dialog_root, L"DialogTitle");
+    state->primary_button_host = named<Border>(dialog_root, L"DialogPrimaryButtonHost");
     state->primary_button = named<Button>(dialog_root, L"DialogPrimaryButton");
     state->secondary_button = named<Button>(dialog_root, L"DialogSecondaryButton");
     state->main_page = named<ScrollViewer>(dialog_root, L"MainScroll");
@@ -1570,6 +1598,47 @@ void SettingsWindow::show_lora_training_dialog() {
     state->remove_cuda_runtime = named<Button>(dialog_root, L"RemoveCudaRuntimeButton");
     state->training_summary = named<TextBlock>(dialog_root, L"TrainingSummary");
     state->training_data_button = named<Button>(dialog_root, L"TrainingDataButton");
+    state->export_training_data_button = named<Button>(dialog_root, L"ExportTrainingDataButton");
+    state->export_training_data_status = named<TextBlock>(dialog_root, L"ExportTrainingDataStatus");
+    state->export_training_data_button.IsEnabled(
+        static_cast<bool>(configuration_.actions.export_training_data));
+    state->export_training_data_button.Click([this, state](const auto&, const auto&) {
+        state->export_training_data_status.Visibility(Visibility::Visible);
+        const auto& protection = configuration_.actions.protection;
+        const auto status = protection.status ? protection.status() : std::nullopt;
+        if (!status || !status->configured) {
+            state->export_training_data_status.Text(L"請先在設定頁設定對話資料密碼，再匯出訓練資料。");
+            return;
+        }
+        try {
+            const auto destination = training_export_destination(window_);
+            if (!destination) {
+                state->export_training_data_status.Text(L"已取消匯出。");
+                return;
+            }
+            show_password_dialog(false,
+                [this, state, destination = *destination](std::u16string_view password)
+                    -> winrt::Windows::Foundation::IAsyncOperation<bool> {
+                    if (state->closed) co_return false;
+                    const auto callback = configuration_.actions.export_training_data;
+                    const auto alive = restore_ui_alive_;
+                    state->export_training_data_button.IsEnabled(false);
+                    state->export_training_data_status.Text(L"正在匯出訓練資料…");
+                    const bool ok = co_await run_in_background([callback, password, destination] {
+                        return callback && callback(password, destination);
+                    });
+                    if (alive->load(std::memory_order_acquire) && !state->closed) {
+                        state->export_training_data_button.IsEnabled(static_cast<bool>(callback));
+                        state->export_training_data_status.Text(ok
+                            ? L"已匯出至：" + destination.wstring()
+                            : L"匯出失敗，請確認密碼與儲存位置後重試。");
+                    }
+                    co_return ok;
+                }, false);
+        } catch (...) {
+            state->export_training_data_status.Text(L"無法開啟儲存視窗，請稍後重試。");
+        }
+    });
     state->training_base_button = named<Button>(dialog_root, L"TrainingBaseButton");
     state->training_base_summary = named<TextBlock>(dialog_root, L"TrainingBaseSummary");
     state->training_base = named<ComboBox>(dialog_root, L"TrainingBase");
@@ -1814,7 +1883,7 @@ void SettingsWindow::show_lora_training_dialog() {
                     state->content.Content(state->training_data_page);
                     state->title.Text(L"檢視訓練資料");
                     state->primary_button.Content(winrt::box_value(L"完成"));
-                    Grid::SetColumnSpan(state->primary_button, 2);
+                    Grid::SetColumnSpan(state->primary_button_host, 2);
                     state->secondary_button.Visibility(Visibility::Collapsed);
                     state->primary_button.IsEnabled(true);
                 });
@@ -1969,12 +2038,16 @@ void SettingsWindow::show_lora_training_dialog() {
                   std::to_wstring(state->active_count) + L" 筆"
             : training_count_label(state->active_count));
         state->training_data_button.IsEnabled(state->active_count != 0);
+        // Starting training is temporarily disabled for the v2 model update.
+        // The shared button still completes data review and cancels active training.
         state->primary_button.IsEnabled(
             state->selecting_training_data ||
             (state->training_busy && !state->cancel_requested &&
-                configuration_.actions.cancel_lora) ||
-            (!state->busy && !restoring_lora_model_ && state->model_available &&
-                state->trainer_available && eligible != 0));
+                configuration_.actions.cancel_lora));
+        ToolTipService::SetToolTip(state->primary_button_host,
+            state->selecting_training_data || state->training_busy
+                ? nullptr
+                : winrt::box_value(L"施工中 : 因v2版本更新 暫時停用模型微調功能"));
         if (!state->selecting_training_data) {
             state->primary_button.Content(winrt::box_value(state->training_busy
                 ? (state->cancel_requested ? L"正在取消…" : L"取消訓練") : L"開始訓練"));
@@ -2497,7 +2570,7 @@ void SettingsWindow::show_lora_training_dialog() {
                 state->content.Content(state->main_page);
                 state->title.Text(L"訓練個人化模型");
                 state->primary_button.Content(winrt::box_value(L"開始訓練"));
-                Grid::SetColumnSpan(state->primary_button, 1);
+                Grid::SetColumnSpan(state->primary_button_host, 1);
                 state->secondary_button.Visibility(Visibility::Visible);
                 refresh_training_selection();
                 return;

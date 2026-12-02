@@ -157,7 +157,12 @@ JSONL 原型資料。
 `TrainingDataWriter` 提供同步的 `export_training_data(password, event_ids)`、
 `preview_training_data_import(json, password, tables_directory)` 與
 `import_training_data(json, password, tables_directory)`。這些操作應在工作執行緒
-呼叫，目前未接設定 UI 或 IPC。匯出回傳 UTF-8 明文 JSON，檔案讀寫由呼叫端負責；
+呼叫。設定視窗的「開始改進模型」→「匯出訓練資料」可選擇 JSON 儲存位置，
+輸入密碼後會在背景匯出所有已儲存記錄，包含已訓練與已排除資料；不受訓練資料
+篩選條件限制，也不需要下載模型或訓練器。取消儲存視窗不會匯出。
+JSON 是未加密明文。匯入尚未提供 UI 或 IPC 入口。
+匯出 API 回傳 UTF-8 明文 JSON，`export_training_data_to_file(password, destination)`
+則先寫入同目錄的暫存檔，完整寫入後才取代目的檔案，失敗時清理暫存檔；
 密碼只用於本機驗證及解密，不包含在 JSON 中。
 
 未提供匯出 ID 時，匯出所有仍有效的記錄，包含 excluded 和已有訓練關聯的記錄；

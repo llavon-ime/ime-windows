@@ -526,6 +526,16 @@ int main(int argc, char* argv[]) {
                 return std::nullopt;
             }
         };
+        settings.actions.export_training_data = [&server](
+            std::u16string_view password, const std::filesystem::path& destination) {
+            try {
+                TransientPassword secret(password);
+                server.training_data_writer()->export_training_data_to_file(secret.value, destination);
+                return true;
+            } catch (...) {
+                return false;
+            }
+        };
         settings.actions.delete_training_item = [&server](std::u16string_view event_id) {
             return server.training_data_writer()->delete_pending(event_id);
         };

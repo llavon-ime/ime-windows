@@ -82,6 +82,8 @@ struct SettingsActions {
     std::function<bool(TaskbarIconColor)> save_taskbar_icon_color;
     std::function<std::optional<std::vector<TrainingDataOption>>(std::u16string_view, std::int64_t)>
         load_training_items;
+    std::function<bool(std::u16string_view, const std::filesystem::path&)>
+        export_training_data;
     std::function<bool(std::u16string_view)> delete_training_item;
     std::function<std::vector<service::LoraTrainingRun>()> load_lora_history;
     std::function<std::vector<service::LoraBaseModel>()> load_lora_base_models;
