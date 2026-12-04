@@ -43,6 +43,7 @@
         "frontend-engine-worker-tests",
         "frontend-typing-timing-tests",
         "frontend-key-router-tests",
+        "frontend-candidate-navigation-tests",
         "frontend-mapping-layout-tests",
         "pipe-security-tests",
         "pipe-appcontainer-tests"
