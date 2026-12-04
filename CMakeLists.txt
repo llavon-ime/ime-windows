@@ -118,7 +118,7 @@ if(NOT _llavon_lora_git_result EQUAL 0 OR
 endif()
 
 set(LLAVON_IME_MODEL_REPO
-    "tony65535/llavon-ime-llama-250m-GGUF"
+    "tony65535/llavon-ime-v2-250m-GGUF"
     CACHE STRING
     "Hugging Face repository containing the web setup model"
 )
@@ -127,7 +127,7 @@ set(LLAVON_IME_MODEL_REVISION
     CACHE STRING
     "Optional pre-resolved Hugging Face model revision"
 )
-set(LLAVON_IME_MODEL_FILENAME "llavon-ime-llama-250m-Q4_K_M.gguf")
+set(LLAVON_IME_MODEL_FILENAME "llavon-ime-v2-250m-Q4_K_M.gguf")
 set(LLAVON_IME_MODEL_SHA256 "" CACHE STRING "Pinned GGUF SHA-256 for the web setup")
 set(LLAVON_IME_MODEL_SIZE "" CACHE STRING "Pinned GGUF size for the web setup")
 

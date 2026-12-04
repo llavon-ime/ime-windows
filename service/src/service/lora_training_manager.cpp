@@ -829,6 +829,7 @@ bool LoraTrainingManager::start_training_async(
             if (compute_base_model_fingerprint(model_directory) !=
                 options.base_model_fingerprint) return false;
         }
+        auto training_lease = training_data_->acquire_training_lease();
         auto records = training_data_->pending_records(
             event_ids, password, options.base_run_id);
         if (records.empty() || records.size() != event_ids.size()) return false;
@@ -849,7 +850,8 @@ bool LoraTrainingManager::start_training_async(
         http_transfer_.reset();
         busy_.store(true, std::memory_order_release);
         try {
-            worker_ = std::thread([this] {
+            worker_ = std::thread([this, training_lease = std::move(training_lease)] {
+                (void)training_lease;
                 try {
                     training_worker();
                 } catch (const std::exception& error) {

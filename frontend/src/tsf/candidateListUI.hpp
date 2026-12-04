@@ -268,17 +268,19 @@ public:
         return true;
     }
 
-    bool select_next_in_page() {
+    bool select_next() {
         if (candidates.empty()) {
             return false;
         }
-        const UINT begin = current_page * page_size;
-        const UINT end = page_end_exclusive(current_page);
+        // Expanded columns follow candidate order, including across column groups.
+        const UINT begin = expanded ? 0 : current_page * page_size;
+        const UINT end = expanded ? static_cast<UINT>(candidates.size()) : page_end_exclusive(current_page);
         if (selection_index + 1 >= end) {
             selection_index = begin;
         } else {
             ++selection_index;
         }
+        current_page = selection_index / page_size;
         refresh_window();
         return true;
     }
@@ -300,7 +302,7 @@ public:
             return CandidateKeyResult::navigated;
         }
         if (wParam == VK_DOWN) {
-            select_next_in_page();
+            select_next();
             return CandidateKeyResult::navigated;
         }
         if (wParam == VK_LEFT) {

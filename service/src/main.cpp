@@ -4,6 +4,8 @@
 #include <shlobj.h>
 #include <winrt/base.h>
 
+#include "model_asset.hpp"
+
 #include "service/prediction_pipe_server.hpp"
 #include "service/amd_gpu_latency_boost.hpp"
 #include "candidate/candidate_ui.hpp"
@@ -12,6 +14,8 @@
 #include "service/lora_training_manager.hpp"
 #include "service/major_update_notifier.hpp"
 #include "service/process_mta.hpp"
+#include "service/model_startup.hpp"
+#include "service/startup_error.hpp"
 #include "service/training_data_writer.hpp"
 #include "service/user_settings.hpp"
 #include "settings/settings_ui.hpp"
@@ -44,7 +48,7 @@ struct TransientPassword {
     }
 };
 
-constexpr const wchar_t* kModelFilename = L"llavon-ime-llama-250m-Q4_K_M.gguf";
+constexpr const wchar_t* kModelFilename = llavon::service::model_asset::filename;
 constexpr const wchar_t* kModelPathEnv = L"LLAVON_IME_MODEL_PATH";
 constexpr const wchar_t* kTablesDirEnv = L"LLAVON_IME_TABLES_DIR";
 constexpr const wchar_t* kServiceInstanceMutexName = L"Local\\LlavonImeServiceInstance";
@@ -220,13 +224,17 @@ int main(int argc, char* argv[]) {
     if (const auto worker = llavon::service::run_amd_gpu_latency_boost_worker(argc, argv)) {
         return *worker;
     }
+    // Keep the singleton alive through the error dialog. Frontend retries must
+    // not create more error dialogs while the user is reading the first one.
+    std::unique_ptr<ServiceInstanceLock> instance_lock;
+    std::filesystem::path model_being_loaded;
     try {
         const llavon::service::ProcessMta process_mta;
         const bool show_settings = argc == 2 && std::string(argv[1]) == "--settings";
         const int service_argc = show_settings ? 1 : argc;
 
-        ServiceInstanceLock instance_lock;
-        if (!instance_lock.owns_instance()) {
+        instance_lock = std::make_unique<ServiceInstanceLock>();
+        if (!instance_lock->owns_instance()) {
             if (show_settings) {
                 const HWND existing = FindWindowW(L"LlavonImeServiceTrayWindow", nullptr);
                 const UINT message = RegisterWindowMessageW(L"LlavonIme.OpenSettings");
@@ -264,15 +272,27 @@ int main(int argc, char* argv[]) {
         struct LoadedCore {
             std::vector<llavon::ime::core::InferenceDeviceInfo> devices;
             std::shared_ptr<llavon::ime::core::Core> core;
+            std::filesystem::path model_path;
+            bool replaced_legacy_model = false;
         };
-        auto core_loading = std::async(std::launch::async, [config] {
+        auto core_loading = std::async(std::launch::async,
+            [config, installed_model = installed_base_model_path(), &model_being_loaded]() mutable {
             LoadedCore loaded;
             try {
                 loaded.devices = llavon::ime::core::enumerate_inference_devices();
             } catch (const std::exception& error) {
                 std::clog << "[WARN] unable to enumerate inference devices: " << error.what() << '\n';
             }
-            loaded.core = std::make_shared<llavon::ime::core::Core>(config);
+            const auto requested_model = config.model_path;
+            loaded.core = llavon::service::load_current_model(config, installed_model,
+                [&model_being_loaded](const auto& selected) {
+                    // Only the loading task writes this path. Error handlers
+                    // read it after the future has joined, including unwinding.
+                    model_being_loaded = selected.model_path;
+                    return std::make_shared<llavon::ime::core::Core>(selected);
+                });
+            loaded.model_path = config.model_path;
+            loaded.replaced_legacy_model = config.model_path != requested_model;
             return loaded;
         });
         auto training_data_loading = std::async(std::launch::async, [] {
@@ -289,12 +309,21 @@ int main(int argc, char* argv[]) {
 
         // Core construction includes Vulkan pipeline preparation. Do not expose either
         // pipe until it has completed successfully.
-        auto [inference_devices, core] = core_loading.get();
+        auto loaded = core_loading.get();
+        config.model_path = std::move(loaded.model_path);
+        if (loaded.replaced_legacy_model) {
+            std::clog << "[WARN] incompatible legacy model replaced with: " << config.model_path << '\n';
+            configured_model_path.reset();
+            if (!llavon::service::save_model_path(""))
+                std::cerr << "[WARN] unable to persist the replacement model selection\n";
+        }
+        auto inference_devices = std::move(loaded.devices);
+        auto core = std::move(loaded.core);
         const auto active_inference = core->inference_runtime_info();
         llavon::service::PredictionPipeServer server(
             std::move(core), candidate_ui, custom_names,
             std::move(training_data),
-            user_settings.gpu_boost_enabled);
+            user_settings.gpu_boost_enabled, user_settings.prefer_non_pronoun_variants);
 
         // These outlive the server thread, including when settings initialization throws.
         std::unique_ptr<llavon::settings::SettingsUi> settings_ui;
@@ -365,6 +394,7 @@ int main(int argc, char* argv[]) {
         }
         settings.shift_space_width_toggle_enabled = user_settings.shift_space_width_toggle_enabled;
         settings.immediate_conversion_enabled = user_settings.immediate_conversion_enabled;
+        settings.prefer_non_pronoun_variants = user_settings.prefer_non_pronoun_variants;
         settings.taskbar_icon_color = user_settings.taskbar_icon_color;
         settings.gpu_boost_enabled = user_settings.gpu_boost_enabled;
         settings.major_update_notifications_enabled =
@@ -406,11 +436,13 @@ int main(int argc, char* argv[]) {
 
                     auto reload_config = *active_config;
                     reload_config.model_path = resolved_model_path;
-                    (void)server.replace_core(std::move(reload_config));
-                    const auto model_path_utf8 = utf8::utf16to8(model_path.u16string());
+                    (void)llavon::service::load_current_model(reload_config, installed_base_model_path(),
+                        [&server](const auto& selected) { return server.replace_core(selected); });
+                    const auto model_path_utf8 = reload_config.model_path == resolved_model_path
+                        ? utf8::utf16to8(model_path.u16string()) : std::string{};
                     if (!llavon::service::save_model_path(model_path_utf8)) return false;
-                    active_config->model_path = resolved_model_path;
-                    lora_training.on_model_applied(resolved_model_path);
+                    active_config->model_path = reload_config.model_path;
+                    lora_training.on_model_applied(reload_config.model_path);
                     return true;
                 } catch (const std::exception& error) {
                     std::cerr << "[ERR] unable to reload model: "
@@ -460,6 +492,15 @@ int main(int argc, char* argv[]) {
         settings.actions.save_immediate_conversion = [](bool enabled) {
             return llavon::service::save_immediate_conversion_setting(enabled);
         };
+        settings.actions.save_pronoun_variant_preference = [&server](bool enabled) {
+            try {
+                if (!llavon::service::save_pronoun_variant_preference_setting(enabled)) return false;
+                server.set_pronoun_variant_preference(enabled);
+                return true;
+            } catch (...) {
+                return false;
+            }
+        };
         settings.actions.save_taskbar_icon_color = [](llavon::service::TaskbarIconColor color) {
             return llavon::service::save_taskbar_icon_color_setting(color);
         };
@@ -483,6 +524,16 @@ int main(int argc, char* argv[]) {
                 return server.training_data_writer()->pending_items(secret.value, base_run_id);
             } catch (...) {
                 return std::nullopt;
+            }
+        };
+        settings.actions.export_training_data = [&server](
+            std::u16string_view password, const std::filesystem::path& destination) {
+            try {
+                TransientPassword secret(password);
+                server.training_data_writer()->export_training_data_to_file(secret.value, destination);
+                return true;
+            } catch (...) {
+                return false;
             }
         };
         settings.actions.delete_training_item = [&server](std::u16string_view event_id) {
@@ -601,9 +652,11 @@ int main(int argc, char* argv[]) {
         return server_result;
     } catch (const winrt::hresult_error& error) {
         std::cerr << "[ERR] WinUI startup failed: " << winrt::to_string(error.message()) << '\n';
+        llavon::service::show_startup_error(winrt::to_string(error.message()), model_being_loaded);
         return 1;
     } catch (const std::exception& error) {
         std::cerr << "[ERR] fatal: " << error.what() << '\n';
+        llavon::service::show_startup_error(error.what(), model_being_loaded);
         return 1;
     }
 }

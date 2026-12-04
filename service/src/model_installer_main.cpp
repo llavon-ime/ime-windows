@@ -1,6 +1,7 @@
 #include "service/model_revision_cleanup.hpp"
 #include "service/process_mta.hpp"
 #include "service/winrt_http.hpp"
+#include "model_asset.hpp"
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -20,7 +21,7 @@
 
 namespace {
 
-constexpr wchar_t model_name[] = L"llavon-ime-llama-250m-Q4_K_M.gguf";
+namespace model_asset = llavon::service::model_asset;
 
 bool is_hex(std::wstring_view value, std::size_t length) {
     return value.size() == length && std::ranges::all_of(value, [](wchar_t c) {
@@ -112,7 +113,7 @@ bool move_verified_model(const std::filesystem::path& root, std::wstring_view re
                                  static_cast<int>(revision.size()), TRUE) == CSTR_EQUAL ||
             entry->symlink_status(status_error).type() != std::filesystem::file_type::directory)
             continue;
-        const auto candidate = entry->path() / model_name;
+        const auto candidate = entry->path() / model_asset::filename;
         std::error_code candidate_error;
         if (std::filesystem::symlink_status(candidate, candidate_error).type() !=
                 std::filesystem::file_type::regular ||
@@ -136,7 +137,7 @@ void install_model(std::wstring_view revision, std::wstring_view expected_sha,
     if (!is_hex(revision, 40) || !is_hex(expected_sha, 64) || expected_size == 0)
         throw std::invalid_argument("invalid model metadata");
     const auto root = model_root();
-    const auto destination = root / std::wstring(revision) / model_name;
+    const auto destination = root / std::wstring(revision) / model_asset::filename;
     std::string expected;
     expected.reserve(expected_sha.size());
     for (const wchar_t c : expected_sha)
@@ -169,8 +170,8 @@ void install_model(std::wstring_view revision, std::wstring_view expected_sha,
     std::ofstream output(partial, std::ios::binary | std::ios::trunc);
     if (!output) throw std::runtime_error("unable to create model download");
     const std::wstring url =
-        L"https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF/resolve/" +
-        std::wstring(revision) + L"/" + model_name + L"?download=true";
+        std::wstring(model_asset::download_root) + std::wstring(revision) + L"/" +
+        model_asset::filename + L"?download=true";
     llavon::service::WinrtHttpTransfer transfer;
     std::uint64_t received = 0;
     transfer.get_stream(url, [&](const std::uint8_t* bytes, std::uint32_t count,

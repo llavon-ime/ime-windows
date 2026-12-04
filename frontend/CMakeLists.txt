@@ -129,6 +129,22 @@ if(LLAVON_IME_FRONTEND_ONLY)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(frontend-candidate-navigation-tests
+        tests/candidate_navigation_tests.cpp
+        src/tsf/candidateUiClient.cpp
+        src/system/serviceLauncher.cpp)
+    target_compile_features(frontend-candidate-navigation-tests PRIVATE cxx_std_23)
+    target_compile_definitions(frontend-candidate-navigation-tests PRIVATE
+        WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_compile_options(frontend-candidate-navigation-tests PRIVATE /W4 /WX /utf-8 /permissive-)
+    set_target_properties(frontend-candidate-navigation-tests PROPERTIES
+        CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    target_link_libraries(frontend-candidate-navigation-tests PRIVATE
+        Microsoft::CppWinRT WindowsApp llavon::ipc advapi32 ole32 oleaut32 shell32 uuid)
+    add_test(NAME frontend-candidate-navigation COMMAND frontend-candidate-navigation-tests)
+    set_tests_properties(frontend-candidate-navigation PROPERTIES TIMEOUT 30)
+
     add_executable(frontend-mapping-layout-tests tests/mapping_layout_tests.cpp)
     target_compile_features(frontend-mapping-layout-tests PRIVATE cxx_std_23)
     target_compile_definitions(frontend-mapping-layout-tests PRIVATE

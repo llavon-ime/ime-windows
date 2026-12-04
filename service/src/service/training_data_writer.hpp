@@ -1,5 +1,7 @@
 #pragma once
 
+#include "training_data_exchange.hpp"
+
 #include <condition_variable>
 #include <atomic>
 #include <chrono>
@@ -9,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +19,22 @@
 #include <vector>
 
 namespace llavon::service {
+
+struct TrainingDataActivity;
+
+class TrainingDataLease final {
+public:
+    ~TrainingDataLease();
+    TrainingDataLease(TrainingDataLease&&) noexcept;
+    TrainingDataLease& operator=(TrainingDataLease&&) noexcept;
+    TrainingDataLease(const TrainingDataLease&) = delete;
+    TrainingDataLease& operator=(const TrainingDataLease&) = delete;
+private:
+    friend class TrainingDataWriter;
+    explicit TrainingDataLease(std::shared_ptr<TrainingDataActivity> activity);
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 struct RawCommitInputEntry {
     std::u16string reading;
@@ -90,6 +109,22 @@ public:
     void configure_password(std::string_view password);
     void set_recording_enabled(bool enabled);
     void reset_conversation_data();
+    // Synchronous backend APIs. Call from a worker; returned JSON is plaintext.
+    // An empty ID list exports all live rows, including excluded/trained rows.
+    std::string export_training_data(
+        std::string_view password,
+        const std::vector<std::u16string>& event_ids = {}) const;
+    // Replace the destination only after the complete UTF-8 JSON is written.
+    void export_training_data_to_file(
+        std::string_view password, const std::filesystem::path& destination) const;
+    TrainingDataImportResult preview_training_data_import(
+        std::string_view json, std::string_view password,
+        const std::filesystem::path& tables_directory) const;
+    TrainingDataImportResult import_training_data(
+        std::string_view json, std::string_view password,
+        const std::filesystem::path& tables_directory);
+    // Hold from reading a training dataset until completion/cancellation.
+    TrainingDataLease acquire_training_lease() const;
     std::size_t pending_count() const noexcept {
         return pending_count_.load(std::memory_order_acquire);
     }
@@ -138,6 +173,7 @@ private:
     void publish_pending_delta(std::ptrdiff_t delta) noexcept;
     void publish_latest_available_count() noexcept;
     std::filesystem::path database_path_;
+    std::shared_ptr<TrainingDataActivity> training_activity_;
     mutable std::mutex protection_mutex_;
     std::atomic_bool recording_enabled_{false};
     std::atomic<std::uint64_t> generation_{0};

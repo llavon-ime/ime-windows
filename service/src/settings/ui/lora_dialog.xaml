@@ -280,6 +280,20 @@
                   MinHeight="32"
                   VerticalAlignment="Center"/>
             </Grid>
+            <StackPanel Spacing="4">
+              <Button x:Name="ExportTrainingDataButton"
+                  Content="匯出訓練資料"
+                  MinHeight="32"
+                  HorizontalAlignment="Left"/>
+              <TextBlock Text="匯出所有已儲存記錄，包含已訓練與已排除資料。JSON 為未加密明文。"
+                  FontSize="12"
+                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                  TextWrapping="Wrap"/>
+              <TextBlock x:Name="ExportTrainingDataStatus"
+                  FontSize="12"
+                  TextWrapping="Wrap"
+                  Visibility="Collapsed"/>
+            </StackPanel>
             <TextBlock x:Name="EmptyTrainingItems"
                 Text="目前沒有尚未訓練的資料。請先使用輸入法提交一些文字。"
                        FontSize="14"
@@ -636,13 +650,18 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Button x:Name="DialogPrimaryButton"
-            Style="{StaticResource AccentButtonStyle}"
+        <!-- Keep the tooltip on an enabled wrapper so it works while the button is disabled. -->
+        <Border x:Name="DialogPrimaryButtonHost"
             Grid.Column="0"
-            Content="開始訓練"
-            MinHeight="32"
-                HorizontalAlignment="Stretch"
-            IsEnabled="False"/>
+            Background="Transparent"
+            ToolTipService.ToolTip="施工中 : 因v2版本更新 暫時停用模型微調功能">
+          <Button x:Name="DialogPrimaryButton"
+              Style="{StaticResource AccentButtonStyle}"
+              Content="開始訓練"
+              MinHeight="32"
+              HorizontalAlignment="Stretch"
+              IsEnabled="False"/>
+        </Border>
         <Button x:Name="DialogSecondaryButton"
             Grid.Column="1"
             Content="關閉"

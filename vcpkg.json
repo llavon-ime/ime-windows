@@ -24,6 +24,7 @@
         "llama-cpp",
         { "name": "libsodium", "platform": "windows" },
         { "name": "sqlite3", "platform": "windows" },
+        "yyjson",
         { "name": "vulkan-headers", "platform": "windows" }
       ]
     },

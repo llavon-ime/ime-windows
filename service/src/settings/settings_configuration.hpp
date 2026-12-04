@@ -76,11 +76,14 @@ struct SettingsActions {
     std::function<bool(const std::vector<CustomNameOption>&)> save_custom_names;
     std::function<bool(bool)> save_width_toggle;
     std::function<bool(bool)> save_immediate_conversion;
+    std::function<bool(bool)> save_pronoun_variant_preference;
     std::function<bool(bool)> save_gpu_boost;
     std::function<bool(bool)> save_update_notifications;
     std::function<bool(TaskbarIconColor)> save_taskbar_icon_color;
     std::function<std::optional<std::vector<TrainingDataOption>>(std::u16string_view, std::int64_t)>
         load_training_items;
+    std::function<bool(std::u16string_view, const std::filesystem::path&)>
+        export_training_data;
     std::function<bool(std::u16string_view)> delete_training_item;
     std::function<std::vector<service::LoraTrainingRun>()> load_lora_history;
     std::function<std::vector<service::LoraBaseModel>()> load_lora_base_models;
@@ -103,6 +106,7 @@ struct SettingsConfiguration {
     std::vector<CustomNameOption> custom_names;
     bool shift_space_width_toggle_enabled = false;
     bool immediate_conversion_enabled = false;
+    bool prefer_non_pronoun_variants = false;
     bool gpu_boost_enabled = true;
     bool major_update_notifications_enabled = true;
     TaskbarIconColor taskbar_icon_color = TaskbarIconColor::system;

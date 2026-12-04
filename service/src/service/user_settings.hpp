@@ -22,6 +22,7 @@ struct UserSettings {
     std::vector<CustomNameSetting> custom_names;
     bool shift_space_width_toggle_enabled = false;
     bool immediate_conversion_enabled = false;
+    bool prefer_non_pronoun_variants = false;
     bool gpu_boost_enabled = true;
     bool major_update_notifications_enabled = true;
     TaskbarIconColor taskbar_icon_color = TaskbarIconColor::system;
@@ -36,6 +37,7 @@ bool save_custom_names(
     const std::vector<CustomNameSetting>& custom_names) noexcept;
 bool save_shift_space_width_toggle_setting(bool enabled) noexcept;
 bool save_immediate_conversion_setting(bool enabled) noexcept;
+bool save_pronoun_variant_preference_setting(bool enabled) noexcept;
 bool save_gpu_boost_setting(bool enabled) noexcept;
 bool save_major_update_notifications_setting(bool enabled) noexcept;
 bool save_taskbar_icon_color_setting(TaskbarIconColor color) noexcept;

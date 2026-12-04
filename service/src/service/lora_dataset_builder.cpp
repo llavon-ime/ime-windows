@@ -96,11 +96,18 @@ bool build_row(const TrainingDataRecord& record, const ime::core::EncodingTables
     std::vector<std::int64_t> loss_weights(prompt_length, 0);
     loss_weights.reserve(prompt_length + answer.size());
     bool has_trainable_position = false;
-    for (const auto& [reading, character] : std::views::zip(readings, answer)) {
+    for (std::size_t index = 0; index < answer.size(); ++index) {
+        const auto& reading = readings[index];
+        const auto character = answer[index];
         if (!reading) {
-            tokens.push_back(tables.token_for_character(character));
-            candidate_masks.push_back(std::nullopt);
-            loss_weights.push_back(0);
+            std::string literal;
+            utf8::append(character, literal);
+            while (index + 1 < answer.size() && !readings[index + 1])
+                utf8::append(answer[++index], literal);
+            const auto encoded = tables.encode_literal(utf8::utf8to16(literal));
+            tokens.insert(tokens.end(), encoded.begin(), encoded.end());
+            candidate_masks.insert(candidate_masks.end(), encoded.size(), std::nullopt);
+            loss_weights.insert(loss_weights.end(), encoded.size(), 0);
             continue;
         }
         const auto candidates = tables.candidates_for_reading(*reading);
@@ -120,6 +127,9 @@ bool build_row(const TrainingDataRecord& record, const ime::core::EncodingTables
         has_trainable_position = true;
     }
     if (!has_trainable_position) return false;
+    tokens.push_back(tables.eos_token_id());
+    candidate_masks.push_back(std::nullopt);
+    loss_weights.push_back(0);
     if (tokens.size() > static_cast<std::size_t>(maximum_sequence_length)) return false;
 
     NumericTrainingRow row{
