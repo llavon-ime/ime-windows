@@ -17,6 +17,7 @@ struct E2eTrace {
     std::chrono::steady_clock::time_point pre_context_finished;
     std::chrono::steady_clock::time_point predict_started;
     std::chrono::steady_clock::time_point predict_finished;
+    std::chrono::steady_clock::time_point ui_dispatched;
     std::uint64_t key = 0;
     std::uint64_t sequence = 0;
     bool started_at_on_test = false;

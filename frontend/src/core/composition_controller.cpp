@@ -184,6 +184,7 @@ void CompositionController::on_conversion(ConversionResult result) {
             break;
     }
     request->trace.predict_finished = result.finished;
+    request->trace.ui_dispatched = std::chrono::steady_clock::now();
     if (!live_epoch(request->epoch)) {
         sealed_.on_conversion(request->epoch, result.sequence, request->snapshot, std::move(result.padding));
         return;

@@ -82,6 +82,7 @@ public:
 private:
     struct PendingE2eTrace {
         E2eTrace trace;
+        std::chrono::steady_clock::time_point edit_granted;
         std::chrono::steady_clock::time_point edit_request_started;
         std::chrono::steady_clock::time_point edit_operation_started;
         std::chrono::steady_clock::time_point edit_set_text_started;
@@ -107,6 +108,7 @@ private:
     struct ActiveEdit {
         DocumentId document = 0;
         TfEditCookie cookie = TF_INVALID_COOKIE;
+        std::chrono::steady_clock::time_point granted = std::chrono::steady_clock::now();
     };
 
     // A key decided in OnTestKeyDown, carried out in OnKeyDown.
@@ -165,6 +167,7 @@ private:
     void insert_text(DocumentId document, std::u16string text);
     void write_composition_text(ITfContext* context, TfEditCookie cookie, std::uint64_t epoch,
                                 const Rendering& rendering, const E2eTrace* trace,
+                                std::chrono::steady_clock::time_point granted,
                                 std::chrono::steady_clock::time_point requested);
     HRESULT ensure_text_edit_sink(ITfContext* context);
     void unadvise_text_edit_sink() noexcept;

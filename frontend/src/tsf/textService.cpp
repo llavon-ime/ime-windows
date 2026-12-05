@@ -646,7 +646,7 @@ void TextService::render(DocumentId document, std::uint64_t epoch, const Renderi
     if (!context) return;
     const auto requested = std::chrono::steady_clock::now();
     if (trace) ensure_text_edit_sink(context.get());
-    write_composition_text(context.get(), edit_cookie(), epoch, rendering, trace, requested);
+    write_composition_text(context.get(), edit_cookie(), epoch, rendering, trace, active_edit_->granted, requested);
 }
 
 void TextService::commit(DocumentId document, std::uint64_t epoch) {
@@ -1359,6 +1359,8 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pContext, WPARAM wParam, LPARAM 
     e2e_trace.mode_finished = std::chrono::steady_clock::now();
     e2e_trace.ready_started = e2e_trace.mode_finished;
     e2e_trace.ready_finished = e2e_trace.mode_finished;
+    e2e_trace.pre_context_started = e2e_trace.mode_finished;
+    e2e_trace.pre_context_finished = e2e_trace.mode_finished;
 
     if (wParam == VK_BACK && !has_composition_state() &&
         !std::holds_alternative<keys::action::BackspaceInOrder>(action)) {
@@ -1479,6 +1481,10 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context, TfEditCookie /*read_onl
     const double predict_rtt_ms = milliseconds(trace.predict_started, trace.predict_finished);
     const double post_predict_ms =
         milliseconds(trace.predict_finished, pending.edit_request_started);
+    const auto edit_granted = std::max(pending.edit_granted, trace.ui_dispatched);
+    const double ui_dispatch_ms = milliseconds(trace.predict_finished, trace.ui_dispatched);
+    const double edit_grant_ms = milliseconds(trace.ui_dispatched, edit_granted);
+    const double edit_queue_ms = milliseconds(edit_granted, pending.edit_request_started);
     const double edit_wait_ms =
         milliseconds(pending.edit_request_started, pending.edit_operation_started);
     const double edit_apply_ms =
@@ -1496,13 +1502,14 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context, TfEditCookie /*read_onl
     const double partition_ms =
         test_to_key_ms + key_pre_mode_ms + mode_ms + mode_to_ready_ms + ready_ms +
         ready_to_context_ms + pre_context_ms + context_to_predict_ms + predict_rtt_ms +
-        post_predict_ms + edit_wait_ms + edit_apply_ms + edit_notify_ms;
+        ui_dispatch_ms + edit_grant_ms + edit_queue_ms + edit_wait_ms + edit_apply_ms + edit_notify_ms;
     const double partition_error_ms = elapsed_ms - partition_ms;
 
     logger_.log(llavon::debug::LogInformation::general,
                 [elapsed_ms, test_to_key_ms, key_pre_mode_ms, mode_ms, mode_to_ready_ms,
                  ready_ms, ready_to_context_ms, pre_context_ms, context_to_predict_ms,
-                 predict_rtt_ms, post_predict_ms, edit_wait_ms, edit_apply_ms,
+                 predict_rtt_ms, post_predict_ms, ui_dispatch_ms, edit_grant_ms, edit_queue_ms,
+                 edit_wait_ms, edit_apply_ms,
                  edit_prepare_ms, edit_set_text_ms, edit_attribute_ms, edit_selection_ms,
                  edit_notify_ms, partition_ms, partition_error_ms, key = trace.key,
                  sequence = trace.sequence, started_at_on_test = trace.started_at_on_test] {
@@ -1511,6 +1518,7 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context, TfEditCookie /*read_onl
             "key_pre_mode_ms={:.3f} mode_ms={:.3f} mode_to_ready_ms={:.3f} "
             "ready_ms={:.3f} ready_to_context_ms={:.3f} pre_context_ms={:.3f} "
             "context_to_predict_ms={:.3f} predict_rtt_ms={:.3f} post_predict_ms={:.3f} "
+            "ui_dispatch_ms={:.3f} edit_grant_ms={:.3f} edit_queue_ms={:.3f} "
             "edit_wait_ms={:.3f} edit_apply_ms={:.3f} edit_prepare_ms={:.3f} "
             "edit_set_text_ms={:.3f} edit_attribute_ms={:.3f} edit_selection_ms={:.3f} "
             "edit_notify_ms={:.3f} "
@@ -1519,7 +1527,8 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context, TfEditCookie /*read_onl
             started_at_on_test ? "on_test_key_down" : "on_key_down", test_to_key_ms,
             key_pre_mode_ms, mode_ms,
             mode_to_ready_ms, ready_ms, ready_to_context_ms, pre_context_ms,
-            context_to_predict_ms, predict_rtt_ms, post_predict_ms, edit_wait_ms,
+            context_to_predict_ms, predict_rtt_ms, post_predict_ms, ui_dispatch_ms, edit_grant_ms,
+            edit_queue_ms, edit_wait_ms,
             edit_apply_ms, edit_prepare_ms, edit_set_text_ms, edit_attribute_ms,
             edit_selection_ms, edit_notify_ms, partition_ms, partition_error_ms);
     });
@@ -1653,6 +1662,7 @@ void TextService::insert_text(DocumentId document, std::u16string text) {
  */
 void TextService::write_composition_text(ITfContext* pContext, TfEditCookie ec, std::uint64_t epoch,
                                          const Rendering& rendering, const E2eTrace* e2e_trace,
+                                         std::chrono::steady_clock::time_point edit_granted,
                                          std::chrono::steady_clock::time_point edit_request_started) {
     const auto& text = rendering.text;
     const auto edit_operation_started = std::chrono::steady_clock::now();
@@ -1710,6 +1720,7 @@ void TextService::write_composition_text(ITfContext* pContext, TfEditCookie ec, 
     if (e2e_trace) {
         pending_e2e_trace_ = PendingE2eTrace{
             .trace = *e2e_trace,
+            .edit_granted = edit_granted,
             .edit_request_started = edit_request_started,
             .edit_operation_started = edit_operation_started,
             .edit_set_text_started = edit_set_text_started,
