@@ -284,10 +284,12 @@ public:
     static constexpr std::size_t capacity = 1;
 
     SessionLru(asio::any_io_executor executor, std::shared_ptr<llavon::ime::core::Core> core,
-               bool gpu_boost_enabled, bool prefer_non_pronoun_variants = false)
+               bool gpu_boost_enabled, bool prefer_non_pronoun_variants = false,
+               bool memory_enabled = false)
         : core_(std::move(core)), gpu_activity_(std::move(executor)),
           gpu_boost_enabled_(gpu_boost_enabled),
-          prefer_non_pronoun_variants_(prefer_non_pronoun_variants) {
+          prefer_non_pronoun_variants_(prefer_non_pronoun_variants),
+          memory_enabled_(memory_enabled) {
         if (!core_) {
             throw std::invalid_argument("inference core is required");
         }
@@ -300,6 +302,7 @@ public:
 
     llavon::ime::core::InferenceRuntimeInfo replace_core(
         llavon::ime::core::CoreConfig config) {
+        config.memory_enabled = memory_enabled_;
         auto replacement =
             std::make_shared<llavon::ime::core::Core>(std::move(config));
         sessions_.clear();
@@ -330,6 +333,15 @@ public:
 
     bool prefer_non_pronoun_variants() const noexcept {
         return prefer_non_pronoun_variants_;
+    }
+
+    void set_memory_enabled(bool enabled) {
+        memory_enabled_ = enabled;
+        core_->set_memory_enabled(enabled);
+    }
+
+    bool memory_supported() const {
+        return core_->memory_supported();
     }
 
     void ready() noexcept {
@@ -399,6 +411,7 @@ private:
     GpuActivityLease gpu_activity_;
     bool gpu_boost_enabled_ = true;
     bool prefer_non_pronoun_variants_ = false;
+    bool memory_enabled_ = false;
     bool boost_backend_initialized_ = false;
     std::list<ClientId> recency_;
     std::unordered_map<ClientId, Entry> sessions_;
@@ -553,11 +566,20 @@ inline asio::awaitable<void> handle_client(
             }
             if (!valid) break;
 
+            auto committed = event.context + event.answer;
             event.session_id = collection_session_id;
             event.sequence = commit_token;
             event.committed_at_utc = utc_timestamp();
             training_data->enqueue(std::move(event));
             latest_commit_token = commit_token;
+            try {
+                co_await client_session.run(
+                    [committed = std::move(committed)](llavon::ime::core::Session& session) {
+                        session.commit(committed);
+                    });
+            } catch (const std::exception& e) {
+                std::cerr << "[ERR] commit: " << e.what() << std::endl;
+            }
             continue;
         }
 
@@ -657,10 +679,12 @@ public:
     PredictionPipeServer(std::shared_ptr<llavon::ime::core::Core> core,
         candidate::CandidateUi& candidate_ui, std::shared_ptr<CustomNameMatcher> custom_names,
         std::shared_ptr<TrainingDataWriter> training_data,
-        bool gpu_boost_enabled = true, bool prefer_non_pronoun_variants = false)
-        : sessions_(std::make_shared<prediction_pipe::SessionLru>(
+        bool gpu_boost_enabled = true, bool prefer_non_pronoun_variants = false,
+        bool memory_enabled = false)
+        : memory_supported_(core && core->memory_supported()),
+          sessions_(std::make_shared<prediction_pipe::SessionLru>(
               inference_.get_executor(), std::move(core), gpu_boost_enabled,
-              prefer_non_pronoun_variants)),
+              prefer_non_pronoun_variants, memory_enabled)),
           candidate_ui_(candidate_ui), custom_names_(std::move(custom_names)),
           training_data_(std::move(training_data)) {
         if (!custom_names_ || !training_data_) {
@@ -682,9 +706,12 @@ public:
             std::make_shared<std::promise<llavon::ime::core::InferenceRuntimeInfo>>();
         auto result = completion->get_future();
         asio::post(inference_,
-                   [sessions = sessions_, config = std::move(config), completion]() mutable {
+                   [sessions = sessions_, config = std::move(config), completion,
+                    &supported = memory_supported_]() mutable {
                        try {
-                           completion->set_value(sessions->replace_core(std::move(config)));
+                           auto runtime = sessions->replace_core(std::move(config));
+                           supported.store(sessions->memory_supported(), std::memory_order_release);
+                           completion->set_value(std::move(runtime));
                        } catch (...) {
                            completion->set_exception(std::current_exception());
                        }
@@ -701,6 +728,16 @@ public:
         asio::post(inference_, [sessions = sessions_, enabled] {
             sessions->set_pronoun_variant_preference(enabled);
         });
+    }
+
+    void set_memory_enabled(bool enabled) {
+        asio::post(inference_, [sessions = sessions_, enabled] {
+            sessions->set_memory_enabled(enabled);
+        });
+    }
+
+    bool memory_supported() const noexcept {
+        return memory_supported_.load(std::memory_order_acquire);
     }
 
     void set_gpu_boost_enabled(bool enabled) {
@@ -764,6 +801,7 @@ public:
 private:
     asio::thread_pool inference_{1};
     asio::io_context io_ctx_;
+    std::atomic<bool> memory_supported_;
     std::shared_ptr<prediction_pipe::SessionLru> sessions_;
     candidate::CandidateUi& candidate_ui_;
     std::shared_ptr<CustomNameMatcher> custom_names_;

@@ -180,6 +180,7 @@ void DebuggerWindow::load_page(const HINSTANCE instance) {
     inference_latency_status_ = named<TextBlock>(shell, L"InferenceLatencyStatus");
     log_output_ = named<TextBox>(shell, L"LogOutput");
     debug_output_ = named<TextBox>(shell, L"DebugOutput");
+    memory_output_ = named<TextBox>(shell, L"MemoryOutput");
     context_status_ = named<TextBlock>(shell, L"ContextStatus");
     captured_context_ = named<TextBox>(shell, L"CapturedContext");
     token_round_trip_ = named<TextBox>(shell, L"TokenRoundTrip");
@@ -213,6 +214,10 @@ void DebuggerWindow::append_message(llavon::debug::LogInformation information,
                                     std::string message) {
     if (information == llavon::debug::LogInformation::context) {
         update_context(message);
+        return;
+    }
+    if (information == llavon::debug::LogInformation::memory) {
+        append_memory(message);
         return;
     }
 
@@ -270,6 +275,25 @@ bool DebuggerWindow::update_context(const std::string& message) {
     return true;
 }
 
+void DebuggerWindow::append_memory(const std::string& message) {
+    constexpr std::wstring_view separator = L"\r\n────────────────\r\n";
+    const auto source_end = message.find("] ");
+    const auto text = source_end == std::string::npos ? message : message.substr(source_end + 2);
+    if (!memory_text_.empty()) memory_text_ += separator;
+    for (const auto character : utf8_to_wide(text)) {
+        if (character == L'\n') memory_text_ += L'\r';
+        memory_text_ += character;
+    }
+    if (memory_text_.size() > maximum_log_characters) {
+        const auto paragraph = memory_text_.find(separator, memory_text_.size() - maximum_log_characters);
+        memory_text_.erase(0, paragraph == std::wstring::npos
+                                  ? memory_text_.size() - maximum_log_characters
+                                  : paragraph + separator.size());
+    }
+    memory_output_.Text(memory_text_);
+    memory_output_.Select(static_cast<std::int32_t>(memory_text_.size()), 0);
+}
+
 void DebuggerWindow::update_latency(const std::string& message) {
     const auto update_metric = [&message](std::string_view marker, std::wstring_view label,
                                           std::deque<double>& recent,
@@ -315,6 +339,7 @@ void DebuggerWindow::close_xaml() noexcept {
     inference_latency_status_ = nullptr;
     log_output_ = nullptr;
     debug_output_ = nullptr;
+    memory_output_ = nullptr;
     context_status_ = nullptr;
     captured_context_ = nullptr;
     token_round_trip_ = nullptr;

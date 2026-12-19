@@ -18,6 +18,7 @@ using namespace std::chrono_literals;
 static_assert(llavon::debug::pipe_protocol::decode_information(0) == LogInformation::general);
 static_assert(llavon::debug::pipe_protocol::decode_information(1) == LogInformation::context);
 static_assert(llavon::debug::pipe_protocol::decode_information(2) == LogInformation::debug);
+static_assert(llavon::debug::pipe_protocol::decode_information(3) == LogInformation::memory);
 static_assert(llavon::debug::pipe_protocol::decode_information(255) == LogInformation::general);
 static_assert(llavon::debug::pipe_protocol::decode_information(258) == LogInformation::general);
 
@@ -71,9 +72,10 @@ int main() {
         factory_thread = std::this_thread::get_id();
         return std::string("lazy debug 中文");
     });
+    logger.log(CoreInformation::memory, "記憶\n段落");
 
     std::unique_lock lock(mutex);
-    if (!changed.wait_for(lock, 5s, [&] { return records.size() == 4; })) return EXIT_FAILURE;
+    if (!changed.wait_for(lock, 5s, [&] { return records.size() == 5; })) return EXIT_FAILURE;
     const auto matches = [&](std::size_t index, LogInformation information, const char* payload) {
         return records[index].information == information &&
                records[index].message.starts_with("[candidate-ui-test pid=") &&
@@ -83,6 +85,7 @@ int main() {
                    matches(1, LogInformation::context, "6\n中文中文") &&
                    matches(2, LogInformation::debug, "debug message 中文") &&
                    matches(3, LogInformation::debug, "lazy debug 中文") &&
+                   matches(4, LogInformation::memory, "記憶\n段落") &&
                    evaluations == 1 && factory_thread != caller_thread
                ? EXIT_SUCCESS
                : EXIT_FAILURE;

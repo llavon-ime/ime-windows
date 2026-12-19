@@ -42,6 +42,7 @@ int main() {
         UserSettings settings;
         settings.immediate_conversion_enabled = true;
         settings.prefer_non_pronoun_variants = true;
+        settings.short_term_memory_enabled = true;
         settings.shift_space_width_toggle_enabled = true;
         settings.gpu_boost_enabled = false;
         settings.model_path = "model.gguf";
@@ -52,6 +53,8 @@ int main() {
                 "enabled prediction display setting did not round trip");
         require(restored->prefer_non_pronoun_variants,
                 "enabled pronoun variant preference did not round trip");
+        require(restored->short_term_memory_enabled,
+                "enabled short-term memory did not round trip");
         require(restored->shift_space_width_toggle_enabled && !restored->gpu_boost_enabled &&
                     restored->model_path == settings.model_path &&
                     restored->custom_names == settings.custom_names &&
@@ -69,6 +72,8 @@ int main() {
                 "missing taskbar icon color did not default to system");
         require(!legacy->prefer_non_pronoun_variants,
                 "missing pronoun variant preference did not default to disabled");
+        require(!legacy->short_term_memory_enabled,
+                "missing short-term memory did not default to disabled");
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

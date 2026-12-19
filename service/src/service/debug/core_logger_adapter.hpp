@@ -39,6 +39,8 @@ private:
                 return llavon::debug::LogInformation::debug;
             case llavon::ime::core::LogInformation::context:
                 return llavon::debug::LogInformation::context;
+            case llavon::ime::core::LogInformation::memory:
+                return llavon::debug::LogInformation::memory;
             case llavon::ime::core::LogInformation::general:
             default:
                 return llavon::debug::LogInformation::general;

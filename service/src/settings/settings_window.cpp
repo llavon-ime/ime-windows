@@ -996,6 +996,7 @@ void SettingsWindow::build_page() {
                    configuration_.actions.save_pronoun_variant_preference(enabled);
         },
         L"無法儲存代名詞預測設定，請稍後再試。");
+    bind_short_term_memory();
     bind_taskbar_icon_color(
         named<ComboBox>(shell_, L"TaskbarIconColor"), named<TextBlock>(shell_, L"TaskbarIconColorNote"),
         configuration_.taskbar_icon_color,
@@ -1107,12 +1108,42 @@ void SettingsWindow::build_page() {
     });
     for (const std::wstring name : {L"GpuBoostToggle", L"FullWidthToggle",
                                     L"ImmediateConversionToggle", L"PronounVariantPreferenceToggle",
+                                    L"ShortTermMemoryToggle",
                                     L"EncryptedRecording",
                                     L"UpdateNotificationsToggle"}) {
         bind_toggle_state(named<ToggleSwitch>(shell_, name.c_str()),
                           named<TextBlock>(shell_, (name + L"State").c_str()));
     }
     xaml_source_.Content(shell_);
+}
+
+void SettingsWindow::bind_short_term_memory() {
+    short_term_memory_ = named<ToggleSwitch>(shell_, L"ShortTermMemoryToggle");
+    const auto note = named<TextBlock>(shell_, L"ShortTermMemoryNote");
+    short_term_memory_.Toggled([this, note](const auto&, const auto&) {
+        if (!short_term_memory_.IsEnabled()) return;
+        const bool enabled = short_term_memory_.IsOn();
+        if (enabled == configuration_.short_term_memory_enabled) return;
+        if (configuration_.actions.save_short_term_memory &&
+            configuration_.actions.save_short_term_memory(enabled)) {
+            configuration_.short_term_memory_enabled = enabled;
+            note.Visibility(Visibility::Collapsed);
+            return;
+        }
+        short_term_memory_.IsOn(configuration_.short_term_memory_enabled);
+        note.Text(L"無法儲存短期記憶設定，請稍後再試。");
+        note.Visibility(Visibility::Visible);
+    });
+    refresh_short_term_memory();
+}
+
+void SettingsWindow::refresh_short_term_memory() {
+    if (!short_term_memory_) return;
+    const bool supported = configuration_.actions.short_term_memory_supported &&
+                           configuration_.actions.short_term_memory_supported();
+    short_term_memory_.IsEnabled(false);
+    short_term_memory_.IsOn(supported && configuration_.short_term_memory_enabled);
+    short_term_memory_.IsEnabled(supported);
 }
 
 void SettingsWindow::refresh_protection_controls() {
@@ -2210,6 +2241,7 @@ void SettingsWindow::show_lora_training_dialog() {
             configuration_.model_path = state->output_model_path;
             model_path_.Text(to_hstring(configuration_.model_path));
             update_model_path_save_state();
+            refresh_short_term_memory();
             state->model_applied = true;
             state->status.Text(L"新模型已套用。");
         } else {
@@ -3292,6 +3324,7 @@ bool SettingsWindow::begin_lora_history_operation(std::u16string model_path,
                         configuration_.model_path = model_path;
                         model_path_.Text(to_hstring(model_path));
                         update_model_path_save_state();
+                        refresh_short_term_memory();
                     }
                     finished(success);
                 });
@@ -3324,6 +3357,7 @@ void SettingsWindow::save_model_path() {
         model_path_.Text(to_hstring(path));
         save_model_button_.IsEnabled(false);
         update_default_model_button();
+        refresh_short_term_memory();
         model_note_.Visibility(Visibility::Collapsed);
     } else {
         model_note_.Text(L"無法載入模型；請確認檔案存在且為有效的 GGUF 模型。");

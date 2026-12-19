@@ -80,6 +80,8 @@ private:
         std::function<void(bool)> finished);
     bool load_training_items(std::u16string_view password = {}, std::int64_t base_run_id = 0);
     void refresh_protection_controls();
+    void bind_short_term_memory();
+    void refresh_short_term_memory();
     using PasswordAction =
         std::function<winrt::Windows::Foundation::IAsyncOperation<bool>(std::u16string_view)>;
     void show_password_dialog(bool setup, PasswordAction action,
@@ -168,6 +170,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock custom_names_note_{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::TextBlock pending_summary_{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch encrypted_recording_{nullptr};
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch short_term_memory_{nullptr};
     std::size_t pending_count_ = 0;
     bool dark_theme_ = false;
     SettingsConfiguration configuration_;

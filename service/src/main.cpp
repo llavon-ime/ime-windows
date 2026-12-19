@@ -268,6 +268,7 @@ int main(int argc, char* argv[]) {
             }
         }
         config.inference_device = user_settings.inference;
+        config.memory_enabled = user_settings.short_term_memory_enabled;
 
         struct LoadedCore {
             std::vector<llavon::ime::core::InferenceDeviceInfo> devices;
@@ -323,7 +324,8 @@ int main(int argc, char* argv[]) {
         llavon::service::PredictionPipeServer server(
             std::move(core), candidate_ui, custom_names,
             std::move(training_data),
-            user_settings.gpu_boost_enabled, user_settings.prefer_non_pronoun_variants);
+            user_settings.gpu_boost_enabled, user_settings.prefer_non_pronoun_variants,
+            user_settings.short_term_memory_enabled);
 
         // These outlive the server thread, including when settings initialization throws.
         std::unique_ptr<llavon::settings::SettingsUi> settings_ui;
@@ -395,6 +397,7 @@ int main(int argc, char* argv[]) {
         settings.shift_space_width_toggle_enabled = user_settings.shift_space_width_toggle_enabled;
         settings.immediate_conversion_enabled = user_settings.immediate_conversion_enabled;
         settings.prefer_non_pronoun_variants = user_settings.prefer_non_pronoun_variants;
+        settings.short_term_memory_enabled = user_settings.short_term_memory_enabled;
         settings.taskbar_icon_color = user_settings.taskbar_icon_color;
         settings.gpu_boost_enabled = user_settings.gpu_boost_enabled;
         settings.major_update_notifications_enabled =
@@ -501,6 +504,16 @@ int main(int argc, char* argv[]) {
                 return false;
             }
         };
+        settings.actions.save_short_term_memory = [&server](bool enabled) {
+            try {
+                if (!llavon::service::save_short_term_memory_setting(enabled)) return false;
+                server.set_memory_enabled(enabled);
+                return true;
+            } catch (...) {
+                return false;
+            }
+        };
+        settings.actions.short_term_memory_supported = [&server] { return server.memory_supported(); };
         settings.actions.save_taskbar_icon_color = [](llavon::service::TaskbarIconColor color) {
             return llavon::service::save_taskbar_icon_color_setting(color);
         };

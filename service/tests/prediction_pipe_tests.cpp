@@ -13,12 +13,15 @@ InferenceProvider default_inference_provider() noexcept { return InferenceProvid
 Core::Core(CoreConfig) : impl_(std::make_unique<Impl>()) {}
 Core::~Core() = default;
 InferenceRuntimeInfo Core::inference_runtime_info() const { return {}; }
+bool Core::memory_supported() const { return false; }
+void Core::set_memory_enabled(bool) {}
 std::unique_ptr<Session> Core::create_session() const {
     return std::unique_ptr<Session>(new Session(std::make_unique<Session::Impl>()));
 }
 Session::Session(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Session::~Session() = default;
 void Session::prefill(const std::u16string&) {}
+void Session::commit(const std::u16string&) {}
 std::vector<Prediction> Session::predict(
     const std::u16string&, const std::vector<PaddingEntry>& padding, WordBoundary) {
     std::vector<Prediction> predictions(padding.size());

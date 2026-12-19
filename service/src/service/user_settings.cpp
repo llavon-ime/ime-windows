@@ -196,6 +196,22 @@ bool save_pronoun_variant_preference_setting(bool enabled) noexcept {
     }
 }
 
+bool save_short_term_memory_setting(bool enabled) noexcept {
+    try {
+        std::lock_guard lock(settings_mutex);
+        auto settings = load_settings_unlocked();
+        settings.short_term_memory_enabled = enabled;
+        return save_settings_unlocked(settings);
+    } catch (const std::exception& error) {
+        std::clog << "[SRV] unable to save short-term memory setting: "
+                  << error.what() << '\n';
+        return false;
+    } catch (...) {
+        std::clog << "[SRV] unable to save short-term memory setting\n";
+        return false;
+    }
+}
+
 bool save_gpu_boost_setting(bool enabled) noexcept {
     try {
         std::lock_guard lock(settings_mutex);

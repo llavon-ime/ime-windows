@@ -204,6 +204,33 @@
             </StackPanel>
           </Grid>
         </Border>
+        <!-- Hidden while the memory vector regresses predictions; restore once the model is retrained. -->
+        <Border Style="{StaticResource SettingsCardStyle}" Visibility="Collapsed">
+          <Grid ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="短期記憶"
+                  Style="{StaticResource SettingsCardHeaderStyle}"/>
+              <TextBlock x:Name="ShortTermMemoryNote"
+                  Style="{StaticResource SettingsErrorStyle}"
+                  Visibility="Collapsed"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1"
+                Orientation="Horizontal"
+                HorizontalAlignment="Right"
+                Spacing="12">
+              <TextBlock x:Name="ShortTermMemoryToggleState"
+                  Style="{StaticResource SettingsToggleStateStyle}"/>
+              <ToggleSwitch x:Name="ShortTermMemoryToggle"
+                  MinWidth="0"
+                  Style="{StaticResource SettingsToggleStyle}"
+                  AutomationProperties.Name="短期記憶"/>
+            </StackPanel>
+          </Grid>
+        </Border>
         <Border Style="{StaticResource SettingsCardStyle}">
           <Grid ColumnSpacing="16">
             <Grid.ColumnDefinitions>

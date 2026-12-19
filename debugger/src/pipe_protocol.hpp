@@ -19,6 +19,8 @@ constexpr LogInformation decode_information(std::uint64_t value) noexcept {
             return LogInformation::context;
         case static_cast<std::uint8_t>(LogInformation::debug):
             return LogInformation::debug;
+        case static_cast<std::uint8_t>(LogInformation::memory):
+            return LogInformation::memory;
         default:
             return LogInformation::general;
     }
