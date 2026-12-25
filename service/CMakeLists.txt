@@ -175,7 +175,7 @@ if(BUILD_TESTING)
     target_include_directories(service-prediction-pipe-tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/ime-core/include")
     target_link_libraries(service-prediction-pipe-tests PRIVATE
-        llavon::ipc asio::asio Microsoft::CppWinRT WindowsApp ws2_32)
+        llavon::ipc asio::asio Microsoft::CppWinRT WindowsApp Vulkan::Headers ws2_32)
     add_test(NAME service-prediction-pipe COMMAND service-prediction-pipe-tests)
     set_tests_properties(service-prediction-pipe PROPERTIES TIMEOUT 20)
 

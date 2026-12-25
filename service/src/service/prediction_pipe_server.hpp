@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -26,6 +27,7 @@
 
 #include "candidate_pipe_server.hpp"
 #include "custom_name_matcher.hpp"
+#include "device_lost.hpp"
 #include "gpu_latency_boost.hpp"
 #include "prediction_ranking.hpp"
 #include "training_data_writer.hpp"
@@ -431,7 +433,12 @@ using SessionResult = std::invoke_result_t<F&, llavon::ime::core::Session&>;
 template <typename F>
 inline asio::awaitable<SessionResult<F>> invoke_with_session(
     std::shared_ptr<SessionLru> sessions, SessionLru::ClientId client_id, F f) {
-    co_return f(sessions->acquire(client_id));
+    try {
+        co_return f(sessions->acquire(client_id));
+    } catch (const std::system_error& error) {
+        if (is_device_lost(error.code())) crash_on_device_lost(error);
+        throw;
+    }
 }
 
 class ClientSession final {

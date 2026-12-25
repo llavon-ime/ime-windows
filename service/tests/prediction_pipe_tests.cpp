@@ -2,7 +2,12 @@
 
 #include <cstdio>
 #include <future>
+#include <functional>
 #include <thread>
+
+namespace {
+std::function<void()> inference_fault = [] {};
+}
 
 // Replace model inference with deterministic candidates. The pipe handler,
 // ClientSession, SessionLru and their coroutine lifetimes are production code.
@@ -24,6 +29,7 @@ void Session::prefill(const std::u16string&) {}
 void Session::commit(const std::u16string&) {}
 std::vector<Prediction> Session::predict(
     const std::u16string&, const std::vector<PaddingEntry>& padding, WordBoundary) {
+    inference_fault();
     std::vector<Prediction> predictions(padding.size());
     for (auto& prediction : predictions)
         prediction.candidates = {{U'她', 0.4F}, {U'它', 0.3F}, {U'他', 0.2F}, {U'牠', 0.1F}};
@@ -114,7 +120,7 @@ T receive(HANDLE pipe) {
     throw std::runtime_error("prediction response timed out");
 }
 
-void predict(HANDLE pipe, bool enabled) {
+void send_prediction_request(HANDLE pipe) {
     send(pipe, static_cast<std::uint8_t>(PipeCommand::Predict));
     send(pipe, std::uint32_t{0});  // Empty context.
     send(pipe, std::uint32_t{1});  // One reading.
@@ -122,16 +128,48 @@ void predict(HANDLE pipe, bool enabled) {
     send(pipe, std::uint32_t{2});
     send(pipe, u'ㄊ');
     send(pipe, u'ㄚ');
+}
+
+void predict(HANDLE pipe, bool enabled) {
+    send_prediction_request(pipe);
     require(receive<std::uint32_t>(pipe) == 1, "missing prediction");
     require(receive<std::uint32_t>(pipe) == 4, "candidate count changed");
     const std::u32string expected = enabled ? U"他她它牠" : U"她它他牠";
     for (const auto character : expected)
         require(receive<char32_t>(pipe) == character, "wrong candidate order");
 }
+
+class VulkanCategory final : public std::error_category {
+public:
+    const char* name() const noexcept override { return "vk::Result"; }
+    std::string message(int) const override { return "test device lost"; }
+};
+
+DWORD run_device_lost_child() {
+    std::wstring executable(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    require(length != 0 && length < executable.size(), "test executable path");
+    executable.resize(length);
+    std::wstring command = L"\"" + executable + L"\" --device-lost";
+    STARTUPINFOW startup{.cb = sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    require(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+        &startup, &process) != FALSE, "start device-lost child");
+    const UniqueHandle thread(process.hThread);
+    const UniqueHandle child(process.hProcess);
+    if (WaitForSingleObject(child.get(), 10000) != WAIT_OBJECT_0) {
+        TerminateProcess(child.get(), 1);
+        throw std::runtime_error("service survived device loss");
+    }
+    DWORD exit_code = 0;
+    require(GetExitCodeProcess(child.get(), &exit_code) != FALSE, "device-lost exit code");
+    return exit_code;
+}
 }  // namespace
 
-int main() try {
+int main(int argc, char* argv[]) try {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    const bool device_lost = argc == 2 && std::string_view(argv[1]) == "--device-lost";
     const auto name = std::format(L"\\\\.\\pipe\\llavon-prediction-test-{}", GetCurrentProcessId());
     llavon::ipc::PipeListener listener(name, PIPE_ACCESS_DUPLEX, 4096);
     asio::io_context io;
@@ -141,6 +179,17 @@ int main() try {
     auto finished = asio::co_spawn(io, serve(listener, inference.get_executor(), sessions), asio::use_future);
     const IoRunner runner(io);
     auto client = connect_client(name);
+    if (device_lost) {
+        static const VulkanCategory category;
+        inference_fault = [] { throw std::system_error(VK_ERROR_DEVICE_LOST, category); };
+        send_prediction_request(client.get());
+        receive<std::uint32_t>(client.get());
+        throw std::runtime_error("device loss was answered as a prediction");
+    }
+    inference_fault = [] { throw std::runtime_error("test inference failure"); };
+    send_prediction_request(client.get());
+    require(receive<std::uint32_t>(client.get()) == 0, "ordinary failure must return no predictions");
+    inference_fault = [] {};
     for (const bool enabled : {false, true, false, true}) {
         auto applied = std::make_shared<std::promise<void>>();
         auto ready = applied->get_future();
@@ -156,7 +205,9 @@ int main() try {
     require(finished.wait_for(5s) == std::future_status::ready, "client cleanup timed out");
     finished.get();
     inference.join();
-    std::puts("PASS: 12 actual Predict requests with preference toggles and client cleanup");
+    require(run_device_lost_child() == llavon::service::device_lost_exit_code,
+        "device loss must terminate the service");
+    std::puts("PASS: device loss terminates; 12 actual Predict requests with preference toggles and client cleanup");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
