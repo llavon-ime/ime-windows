@@ -1,93 +1,87 @@
-# 共用後端的 Windows named pipe
+# 共用後端的 Windows Named Pipe 安全與容錯設計
 
-同一個 Windows 登入工作階段只啟動一個模型後端；不同帳號透過 pipe 使用既有後端。
-保留 session pipe 名稱與 Local\\LlavonImeServiceInstance 單一實例鎖，
-不依 user SID 啟動另一份模型。不同桌面工作階段仍沿用原本各自一份的設計。
+本文件說明拉風輸入法在單一 Windows 登入工作階段內跨帳號、跨架構（x64／x86）及跨沙盒（AppContainer／Low IL）共享背景服務的 Named Pipe 權限模型、連線復原機制與驗證方式。
 
-## 採用的實作參考
+---
 
-- [azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows/blob/master/crates/server/src/lib.rs)：
-  MIT；放行本機 Users（BU）、Administrators（BA）、SYSTEM（SY）、AppContainer（AC）、
-  restricted code（RC），並設定 Low integrity label。此專案保留 LPAC 授權。
-- [Microsoft PowerToys](https://github.com/microsoft/PowerToys/blob/main/src/common/interop/two_way_pipe_message_ipc.cpp)：
-  MIT；client 使用明確資料／屬性權限，server 首次宣告名稱後，在交出已接受的連線前
-  先建立替補 listener，維持名稱持續被持有。
-- [Google Mozc](https://github.com/google/mozc/blob/master/src/base/win32/win_sandbox.cc)：
-  BSD 3-Clause；明確 owner／group、OW ACE、mutex，以及 client 的 SQOS。
-  此專案對 BU 擴充跨帳號權限。
+## 共用架構設計
 
-授權聲明位於 AZOOKEY-LICENSE.txt、POWERTOYS-LICENSE.txt、MOZC-LICENSE.txt，
-並隨安裝套件放入 licenses。
+- **單一登入工作階段共用一份後端**：同一個 Windows 登入工作階段只啟動一個推論服務實例，由不同本機帳號透過相同的 session pipe 共用既有後端，不依 User SID 重複載入多份語言模型。
+- **保留既有名稱與鎖定機制**：沿用 session pipe 名稱與 `Local\LlavonImeServiceInstance` 單一實例 Mutex。不同桌面工作階段仍維持各自獨立一份服務。
 
-## 權限
+### 實作參考與授權
 
-| 物件 | Owner／SYSTEM／Administrators | Users／AC／LPAC／RC |
+本模組的安全描述符與容錯模式參考以下開源實作，完整授權聲明隨專案收錄於 `ipc/` 目錄並安裝至 `licenses/`：
+
+| 專案 | 授權 | 採用設計與本專案調整 |
 | --- | --- | --- |
-| Pipe | GA | GRGW；保留舊版 generic read/write client 相容性 |
-| 啟動／單一實例 mutex | GA | GX；開啟 handle 只要求 SYNCHRONIZE |
+| [azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows/blob/master/crates/server/src/lib.rs) (`AZOOKEY-LICENSE.txt`) | MIT | 放行本機 Users（`BU`）、Administrators（`BA`）、SYSTEM（`SY`）、AppContainer（`AC`）、Restricted Code（`RC`）並設定 Low Integrity Label；本專案額外保留 LPAC 授權 |
+| [Microsoft PowerToys](https://github.com/microsoft/PowerToys/blob/main/src/common/interop/two_way_pipe_message_ipc.cpp) (`POWERTOYS-LICENSE.txt`) | MIT | Client 請求明確資料／屬性權限；Server 首次宣告名稱後，在交接已接受連線前先建立替補 Listener，確保 Pipe 名稱永不中斷 |
+| [Google Mozc](https://github.com/google/mozc/blob/master/src/base/win32/win_sandbox.cc) (`MOZC-LICENSE.txt`) | BSD 3-Clause | 明確 Owner／Group、OW ACE、Mutex 同步與 Client SQOS；本專案將跨帳號存取擴充至 `BU` |
 
-新版 pipe client 以明確資料／屬性權限開啟，不要求 FILE_CREATE_PIPE_INSTANCE。
-Server ACL 仍授予 GRGW，因為更新後既有 SearchHost 等 TSF 宿主可能繼續載入舊 DLL，
-使用 GENERIC_READ／GENERIC_WRITE。若 ACL 只授予新版 client 要求的部分權限，
-舊版 AppContainer client 會得到 ERROR_ACCESS_DENIED；不能要求所有宿主同步更新。
-Windows 的 FILE_GENERIC_WRITE 包含與 FILE_CREATE_PIPE_INSTANCE 同位元的
-FILE_APPEND_DATA，因此此相容性授權也包含建立 instance 的權限。
-一般 client 不會取得 WRITE_DAC、WRITE_OWNER。
-BU 是跨帳號一般使用者的 allow ACE，因此未提權管理員即使 BA 是 deny-only，
-仍能透過 enabled BU 取得 client 權限。RC／package ACE 滿足額外的限制檢查。
-沒有匹配 allow SID 的 token 仍會被拒絕。
+---
 
-Pipe 和 mutex 採 S:(ML;;NW;;;LW)。Low IL client 可以寫入；Untrusted IL 仍被拒絕。
-單一實例 mutex 也採此政策，避免其他帳號看到 ACCESS_DENIED 而無法正確辨識既有後端。
-首次建立 mutex 時以 CREATE_MUTEX_INITIAL_OWNER 原子取得所有權；開啟既有 mutex 的
-ERROR_ALREADY_EXISTS 會保留給單一實例判斷。
+## 存取權限與安全模型
 
-Client 直接開啟 session pipe，不查詢 server 程序或比對執行檔路徑，
-也不以宿主帳號和 pipe owner 相等作為連線條件。
-連線時限制 impersonation 層級，並拒絕遠端 client。
+### 物件權限表
 
-只有本程式建立的 pipe／mutex 會設定權限。
-沒有更改執行檔 ACL、Registry、帳號、UAC 或系統安全政策。
-放行 BU 是明確的共用選擇：符合權限的本機帳號可以向同一後端送出協定命令，
-請求與訓練資料仍由執行後端的帳號儲存。
+| 核心物件 | Owner / SYSTEM (`SY`) / Administrators (`BA`) | Users (`BU`) / AppContainer (`AC`) / LPAC / Restricted (`RC`) | Integrity Label (SACL) |
+| --- | --- | --- | --- |
+| **Named Pipe** | `GA`（完全控制） | `GRGW`（保留舊版 `GENERIC_READ`／`GENERIC_WRITE` Client 相容性） | `S:(ML;;NW;;;LW)`（允許 Low IL 寫入，拒絕 Untrusted IL） |
+| **啟動／單一實例 Mutex** | `GA`（完全控制） | `GX`（開啟 Handle 僅請求 `SYNCHRONIZE`） | `S:(ML;;NW;;;LW)`（避免其他帳號遇 `ACCESS_DENIED` 而誤判無既有後端） |
 
-## 避免後端活著卻永久無法接受連線
+### 關鍵設計說明
 
-- 首次建立 pipe 使用 FILE_FLAG_FIRST_PIPE_INSTANCE，已有其他 server 時保留錯誤並重試，
-  不默默加入其 pipe。
-- 接受 client 後先建立替補 instance，再交給 client handler；立即斷線不會釋放名稱。
-- 建立或交接失敗保留 listener，每 250 ms 以非同步 timer 重試，不退出監聽或重載模型。
-- ConnectNamedPipe 的同步成功、ERROR_PIPE_CONNECTED 與 ERROR_IO_PENDING 都會處理；
-  等待完成後檢查實際 I/O 結果。取消或 context 銷毀時，先取消並收完 pending I/O，
-  再釋放 OVERLAPPED 與 event。
-- 個別 client 處理失敗不影響下一條 listener。預測／候選 listener 的例外會記錄並重試。
-- 前端以 OutputDebugStringW 記錄 CreateFileW 失敗的錯誤碼、PID、access、flags 及 pipe 名稱。
+1. **為什麼 Server ACL 仍保留 `GRGW`**：
+   新版前端 Client 已改用明確的資料與屬性權限開啟 Pipe（不請求 `FILE_CREATE_PIPE_INSTANCE`）。然而升級後，SearchHost 等既有 TSF 宿主程序在重開機前仍可能載入舊版 DLL（請求 `GENERIC_READ`／`GENERIC_WRITE`）。若 Server 僅授予新版所需的最小權限，舊版 AppContainer Client 會收到 `ERROR_ACCESS_DENIED`。
+   - Windows 的 `FILE_GENERIC_WRITE` 包含與 `FILE_CREATE_PIPE_INSTANCE` 同位元的 `FILE_APPEND_DATA`，因此此相容性授權同時隱含建立 instance 的權限。
+   - 一般 Client **絕不會**取得 `WRITE_DAC` 或 `WRITE_OWNER`。
+2. **跨帳號與未提權管理員**：
+   - `BU` 為跨帳號一般使用者的允許 ACE；即使未提權管理員 Token 上的 `BA` 為 deny-only，仍可透過啟用的 `BU` 正常連線。
+   - `RC` 與 Package ACE 滿足受限 Token 與 AppContainer 的額外檢查；未具備任何符合 SID 的 Token 一律拒絕。
+3. **Mutex 原子性**：
+   首次建立單一實例 Mutex 時使用 `CREATE_MUTEX_INITIAL_OWNER` 原子取得所有權，並完整保留 `ERROR_ALREADY_EXISTS` 作為單一實例判斷依據。
+4. **Client 連線策略**：
+   Client 直接開啟 session pipe，不額外查詢 Server 程序或比對執行檔路徑，也不要求宿主帳號與 Pipe Owner 相同；連線時透過 SQOS 限制 Impersonation 層級並明確拒絕遠端 Client。
 
-這些恢復路徑不能克服持續的資源耗盡、其他程序長期占用名稱、限制更嚴格的 sandbox
-或系統政策；相關失敗會被記錄並重試。更新後須重啟 backend 和既有宿主，讓新 ACL、
-存取權限與 client 連線程式碼生效。
+> [!IMPORTANT]
+> **安全邊界聲明**
+> - 權限設定**僅套用於本程式建立的 Pipe 與 Mutex**，絕不修改任何執行檔 ACL、Registry、Windows 帳號、UAC 或系統安全政策。
+> - 放行 `BU` 是刻意的跨帳號共用取捨：同一工作階段內具備權限的本機帳號皆可向同一後端傳送協定指令，但請求處理與訓練資料仍由執行後端的帳號負責儲存。
 
-## 驗證
+---
 
-- pipe-security：Authz 模型涵蓋不同帳號 BU、未提權／已提權管理員、SYSTEM、
-  AC／LPAC／RC、舊版 generic read/write 權限，以及拒絕 client 修改 ACL。
-  Win32 實測 Low IL 預測與單向候選 pipe 讀寫、共用 mutex 與單一實例競爭。
-- service-pipe-listener：直接測試服務使用的 async accept helper，注入四次建立失敗，
-  再確認立即斷線的 client 不會阻止後續五次請求／回應。
-- pipe-appcontainer：透過 NtCreateLowBoxToken 與 CreateProcessAsUserW 啟動真正的
-  AppContainer 子程序，父子均確認 TokenIsAppContainer。比較舊／新 server ACL
-  與舊／新 client 的四種組合，實際測試雙向 overlapped、單向同步與單向 overlapped
-  讀寫；新版 client 直接使用前端的 connect_service_pipe。另確認移除 package grant
-  後，即使 Everyone／Low label 允許，真正的 AppContainer 仍被拒絕。
-- logger-transport 與 frontend-dll-load 檢查既有 transport 與 DLL 載入。
+## Listener 復原機制（防止後端存活卻失聯）
 
-測試僅使用測試程序 PID 命名的暫存物件、降低權限的 token，以及測試程式自己的
-AppContainer／一般子程序；不建立帳號或 AppContainer profile、不寫 Registry、
-不安裝輸入法。Authz 不等於實際跨帳號登入；AppContainer 子程序也不等於 SearchHost
-本體。實際 UAC 與使用者回報 app 仍需現場驗證，不能將這些測試解讀為所有
-Windows 環境的可用性保證。
+為避免單一連線異常或瞬斷導致背景服務存活卻永久無法接受新連線，Server 實作以下防護：
 
-## Microsoft 文件
+- **獨占首次建立**：首次建立 Pipe 強制加上 `FILE_FLAG_FIRST_PIPE_INSTANCE`。若系統中已存在其他 Server，保留錯誤並重試，絕不靜默附掛至陌生實例。
+- **無縫交接（Replacement-First）**：接受 Client 連線後，**先建立下一個替補 Pipe Instance**，再將已連線的 Handle 交給 Client Handler，確保 Client 立即斷線也不會釋放 Pipe 名稱。
+- **非同步重試**：建立或交接失敗時保留 Listener，透過非同步計時器每 **250 ms** 重試一次，不退出監聽迴圈，也不重新載入模型。
+- **完整 Overlapped I/O 狀態處理**：涵蓋 `ConnectNamedPipe` 同步成功、`ERROR_PIPE_CONNECTED` 與 `ERROR_IO_PENDING` 三種路徑，並於等待完成後核對實際 I/O 結果；取消或 Context 銷毀時，必先取消並回收所有 pending I/O，再釋放 `OVERLAPPED` 與 Event。
+- **錯誤隔離**：個別 Client 處理失敗不影響後續 Listener；預測與候選字 Listener 內的例外皆記錄並重試。
+- **前端連線診斷**：前端在 `CreateFileW` 失敗時，會透過 `OutputDebugStringW` 記錄錯誤碼、PID、存取權限、旗標與目標 Pipe 名稱。
+
+> [!WARNING]
+> 上述機制無法克服持續性的系統資源耗盡、其他程序長期搶占名稱、更嚴格的自訂沙盒或系統安全政策（相關錯誤將持續記錄並重試）。更新程式後，須重新啟動背景服務與既有宿主程序，新的 ACL、存取權限與連線邏輯才會全面生效。
+
+---
+
+## 驗證與測試
+
+| 測試目標 | 涵蓋範圍 |
+| --- | --- |
+| `pipe-security` | Authz 模型驗證跨帳號 `BU`、未提權／已提權管理員、`SY`、`AC`/`LPAC`/`RC`、舊版 generic 讀寫權限，以及拒絕 Client 修改 ACL；Win32 實測 Low IL 預測／單向候選 Pipe 讀寫、共用 Mutex 與單一實例競爭 |
+| `service-pipe-listener` | 直接測試背景服務的 async accept helper：連續注入 4 次建立失敗，並確認立即斷線的 Client 不會阻斷後續 5 次請求／回應 |
+| `pipe-appcontainer` | 以 `NtCreateLowBoxToken` 與 `CreateProcessAsUserW` 啟動真實 AppContainer 子程序（父子端皆確認 `TokenIsAppContainer`），交叉測試舊／新 Server ACL × 舊／新 Client 的四種組合，涵蓋雙向 overlapped、單向同步與單向 overlapped 讀寫（新版直接呼叫前端的 `connect_service_pipe`），並驗證移除 Package Grant 後即使允許 Everyone／Low IL 仍會被真實 AppContainer 拒絕 |
+| `logger-transport` / `frontend-dll-load` | 驗證既有記錄傳輸通道與前端 DLL 載入行為 |
+
+> [!NOTE]
+> 所有測試皆僅使用以測試程序 PID 命名的暫存物件、降權 Token 與測試自身的子程序；**不建立系統帳號或 AppContainer Profile、不寫入 Registry、不安裝輸入法**。Authz 模擬不等於實際跨帳號登入，測試用 AppContainer 子程序亦不等於 SearchHost 本體；實際 UAC 與特定應用程式行為仍須現場實測驗證。
+
+---
+
+## 參考文件
 
 - [Named Pipe Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
 - [Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control)
