@@ -16,6 +16,7 @@ namespace llavon::settings {
 enum class LoraHistoryTreeAction {
     apply_model,
     choose_training_base,
+    view_only,
 };
 
 struct LoraHistoryTreeView {

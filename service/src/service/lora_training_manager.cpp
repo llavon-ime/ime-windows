@@ -4,6 +4,7 @@
 #include "lora_trainer_cleanup.hpp"
 #include "training_data_cleanup.hpp"
 
+#include "gguf_vocabulary.hpp"
 #include "lora_dataset_builder.hpp"
 #include "winrt_http.hpp"
 
@@ -37,13 +38,16 @@ namespace {
 constexpr wchar_t assets_path_environment[] = L"LLAVON_IME_LORA_ASSETS_DIR";
 constexpr wchar_t trainer_path_environment[] = L"LLAVON_IME_LORA_CLI_PATH";
 constexpr char trainer_commit[] = LLAVON_LORA_SUBMODULE_COMMIT;
+constexpr std::int32_t trainer_api_version = 3;
 constexpr wchar_t trainer_release_root[] =
     L"https://github.com/llavon-ime/lora-trainer/releases/download/";
-constexpr char model_repository[] = "tony65535/llavon-ime-llama-250m";
+constexpr std::string_view model_repository = lora_model_repository;
 constexpr wchar_t model_repository_directory[] =
-    L"tony65535--llavon-ime-llama-250m";
+    L"tony65535--llavon-ime-v2-250m";
 constexpr std::array<std::string_view, 3> model_files{
-    "config.json", "ime_vocab.json", "model.safetensors"};
+    "config.json", "tokenizer-v7.json", "model.safetensors"};
+constexpr wchar_t model_tokenizer_file[] = L"tokenizer-v7.json";
+constexpr wchar_t gguf_vocabulary_file[] = L"gguf-vocabulary.json";
 // The trainer release ships only the CPU build; the CUDA libtorch is a
 // separate runtime that the trainer itself downloads from NuGet.
 constexpr std::string_view trainer_asset = "win-x64-cpu";
@@ -165,14 +169,14 @@ std::wstring real_argument(double value) {
 }
 
 std::wstring request_path(std::string_view revision, std::string_view filename) {
-    return widen(std::string("/") + model_repository + "/resolve/" +
+    return widen(std::string("/") + std::string(model_repository) + "/resolve/" +
                  std::string(revision) + "/" + std::string(filename) +
                  "?download=true");
 }
 
 constexpr std::size_t metadata_size_limit = 4 * 1024 * 1024;
 constexpr std::wstring_view model_revision_url =
-    L"https://huggingface.co/api/models/tony65535/llavon-ime-llama-250m/revision/main";
+    L"https://huggingface.co/api/models/tony65535/llavon-ime-v2-250m/revision/main";
 
 std::string run_name() {
     const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -243,7 +247,7 @@ std::wstring trainer_release_url() {
 
 TrainerReleaseManifest parse_trainer_release(const std::string& body) {
     auto manifest = rfl::json::read<TrainerReleaseManifest>(body).value();
-    if (manifest.schema != 1 || manifest.trainerApi != 1 ||
+    if (manifest.schema != 1 || manifest.trainerApi != trainer_api_version ||
         manifest.commit != trainer_commit || !valid_calver(manifest.version))
         throw std::runtime_error("LoRA release does not match the pinned submodule");
     return manifest;
@@ -381,6 +385,32 @@ void select_trainer(const std::filesystem::path& root, std::string_view relative
     }
 }
 
+std::vector<std::wstring> export_gguf_arguments(
+    const std::filesystem::path& model_directory,
+    const std::filesystem::path& vocabulary_path,
+    const std::optional<std::filesystem::path>& adapter_directory,
+    const std::filesystem::path& f16_path,
+    const std::filesystem::path& quantized_path) {
+    write_gguf_vocabulary(model_directory / model_tokenizer_file, vocabulary_path);
+    std::vector<std::wstring> arguments{
+        L"export-gguf",
+        L"--model-config", (model_directory / L"config.json").wstring(),
+        L"--model", model_directory.wstring(),
+        L"--vocab-file", vocabulary_path.wstring(),
+        L"--context-length", std::to_wstring(lora_model_context_length),
+        L"--outfile", f16_path.wstring(),
+        L"--outtype", L"f16",
+        L"--quantize", L"Q4_K_M",
+        L"--quantized-outfile", quantized_path.wstring(),
+        L"--force",
+    };
+    if (adapter_directory) {
+        arguments.push_back(L"--adapter");
+        arguments.push_back(adapter_directory->wstring());
+    }
+    return arguments;
+}
+
 std::int64_t training_steps(const std::filesystem::path& adapter_directory) {
     const auto state = rfl::json::read<TrainingState>(
         read_text(adapter_directory / L"training_state.json")).value();
@@ -415,7 +445,8 @@ void LoraTrainingManager::register_installed_models_worker() {
         training_data_->migrate_legacy_base_model_fingerprint(fingerprint);
         training_data_->register_lora_base_model(LoraBaseModel{
             .fingerprint = fingerprint, .revision = revision,
-            .output_model_path = output_model_path}, true);
+            .output_model_path = output_model_path,
+            .model_repository = std::string(model_repository)}, true);
         training_data_->set_active_base_model_fingerprint(fingerprint);
         std::lock_guard lock(status_mutex_);
         status_.model_available = true;
@@ -452,7 +483,8 @@ void LoraTrainingManager::register_installed_models_worker() {
             training_data_->register_lora_base_model(LoraBaseModel{
                 .fingerprint = fingerprint, .revision = candidate_revision,
                 .output_model_path = assets_root_ / L"runs" /
-                    widen("base-" + fingerprint) / L"base-Q4_K_M.gguf"});
+                    widen("base-" + fingerprint) / L"base-Q4_K_M.gguf",
+                .model_repository = std::string(model_repository)});
         } catch (...) {
             // Incomplete downloads are registered after a successful publish.
         }
@@ -527,44 +559,37 @@ bool LoraTrainingManager::ensure_model_exported(
         widen(source.base_model_revision);
     if (compute_base_model_fingerprint(model_directory) != source.base_model_fingerprint)
         return false;
-    const auto config_path = model_directory / L"config.json";
-    const auto vocabulary_path = model_directory / L"ime_vocab.json";
-    if (!std::filesystem::is_regular_file(config_path) ||
-        !std::filesystem::is_regular_file(vocabulary_path) ||
+    if (!std::filesystem::is_regular_file(model_directory / L"config.json") ||
+        !std::filesystem::is_regular_file(model_directory / model_tokenizer_file) ||
         !std::filesystem::is_regular_file(
             (base_export ? model_directory / L"model.safetensors" :
              source.adapter_path / L"adapter_model.safetensors"))) {
         return false;
     }
-    const auto trainer = trainer_executable();
-    if (!std::filesystem::is_regular_file(trainer)) return false;
+    const auto trainer = compatible_trainer();
     std::filesystem::create_directories(output.parent_path());
     const auto f16_path = output.parent_path() /
         L"restored-personalized-f16.gguf";
+    const auto vocabulary_path = output.parent_path() / gguf_vocabulary_file;
     auto temporary = output;
     temporary += L".restoring";
     std::filesystem::remove(temporary, error);
     cancelling_.store(false, std::memory_order_release);
     try {
-        std::vector<std::wstring> arguments{
-            L"export-gguf", L"--model-config", config_path.wstring(),
-            L"--model", model_directory.wstring(), L"--vocab-file",
-            vocabulary_path.wstring(), L"--outfile", f16_path.wstring(),
-            L"--outtype", L"f16", L"--quantize", L"Q4_K_M",
-            L"--quantized-outfile", temporary.wstring(), L"--force",
-        };
-        if (!base_export) arguments.insert(arguments.begin() + 7,
-            {L"--adapter", source.adapter_path.wstring()});
-        run_process(trainer, arguments, false);
+        run_process(trainer, export_gguf_arguments(model_directory, vocabulary_path,
+            base_export ? std::nullopt : std::optional{source.adapter_path},
+            f16_path, temporary), false);
         if (!std::filesystem::is_regular_file(temporary)) {
             throw std::runtime_error("trainer completed without restoring a GGUF model");
         }
         std::filesystem::rename(temporary, output);
         std::filesystem::remove(f16_path, error);
+        std::filesystem::remove(vocabulary_path, error);
         return true;
     } catch (...) {
         std::filesystem::remove(temporary, error);
         std::filesystem::remove(f16_path, error);
+        std::filesystem::remove(vocabulary_path, error);
         throw;
     }
 }
@@ -668,7 +693,8 @@ LoraOperationStatus LoraTrainingManager::status() {
                 training_data_->register_lora_base_model(LoraBaseModel{
                     .fingerprint = fingerprint, .revision = revision,
                     .output_model_path = assets_root_ / L"runs" /
-                        widen("base-" + fingerprint) / L"base-Q4_K_M.gguf"}, true);
+                        widen("base-" + fingerprint) / L"base-Q4_K_M.gguf",
+                    .model_repository = std::string(model_repository)}, true);
                 training_data_->set_active_base_model_fingerprint(fingerprint);
                 std::lock_guard lock(status_mutex_);
                 status_.model_available = true;
@@ -723,25 +749,46 @@ void LoraTrainingManager::refresh_installed_trainer() {
     std::string version;
     std::string backend;
     std::string commit;
+    auto state = exists ? TrainerInstallState::outdated : TrainerInstallState::missing;
     if (exists) {
         const auto body = read_text(executable.parent_path() /
                                     L"llavon-lora-manifest.json");
         if (!body.empty()) {
             const auto parsed = rfl::json::read<InstalledTrainerManifest>(body);
             if (parsed && parsed.value().schema == 1 &&
-                parsed.value().trainerApi == 1 &&
                 valid_calver(parsed.value().version)) {
                 version = parsed.value().version;
                 backend = parsed.value().backend;
                 commit = parsed.value().commit;
+                if (parsed.value().trainerApi == trainer_api_version)
+                    state = TrainerInstallState::ready;
             }
         }
     }
     std::lock_guard lock(status_mutex_);
-    status_.trainer_available = exists;
+    status_.trainer_state = state;
     status_.trainer_version = to_utf16(version);
     status_.trainer_backend = to_utf16(backend);
     status_.trainer_commit = to_utf16(commit);
+}
+
+std::filesystem::path LoraTrainingManager::compatible_trainer() {
+    refresh_installed_trainer();
+    TrainerInstallState state;
+    {
+        std::lock_guard lock(status_mutex_);
+        state = status_.trainer_state;
+    }
+    switch (state) {
+    case TrainerInstallState::missing:
+        throw std::runtime_error(
+            "LoRA trainer is not installed; install the optional LoRA component first");
+    case TrainerInstallState::outdated:
+        throw std::runtime_error("LoRA 訓練器版本過舊，請先更新訓練器");
+    case TrainerInstallState::ready:
+        return trainer_executable();
+    }
+    throw std::logic_error("unhandled trainer install state");
 }
 
 bool LoraTrainingManager::start_training_async(
@@ -995,7 +1042,8 @@ void LoraTrainingManager::check_updates_worker() {
         training_data_->register_lora_base_model(LoraBaseModel{
             .fingerprint = fingerprint, .revision = local,
             .output_model_path = assets_root_ / L"runs" /
-                widen("base-" + fingerprint) / L"base-Q4_K_M.gguf"}, true);
+                widen("base-" + fingerprint) / L"base-Q4_K_M.gguf",
+            .model_repository = std::string(model_repository)}, true);
         training_data_->set_active_base_model_fingerprint(fingerprint);
     }
     {
@@ -1120,7 +1168,8 @@ void LoraTrainingManager::download_model_worker() {
         training_data_->register_lora_base_model(LoraBaseModel{
             .fingerprint = local_fingerprint, .revision = local,
             .output_model_path = assets_root_ / L"runs" /
-                widen("base-" + local_fingerprint) / L"base-Q4_K_M.gguf"}, true);
+                widen("base-" + local_fingerprint) / L"base-Q4_K_M.gguf",
+            .model_repository = std::string(model_repository)}, true);
     } else if (std::ranges::any_of(training_data_->lora_training_history(),
             [](const LoraTrainingRun& run) {
                 return run.base_model_fingerprint.empty();
@@ -1169,7 +1218,8 @@ void LoraTrainingManager::download_model_worker() {
     training_data_->register_lora_base_model(LoraBaseModel{
         .fingerprint = fingerprint, .revision = revision,
         .output_model_path = assets_root_ / L"runs" /
-            widen("base-" + fingerprint) / L"base-Q4_K_M.gguf"}, true);
+            widen("base-" + fingerprint) / L"base-Q4_K_M.gguf",
+        .model_repository = std::string(model_repository)}, true);
     training_data_->set_active_base_model_fingerprint(fingerprint);
 
     std::lock_guard lock(status_mutex_);
@@ -1508,12 +1558,8 @@ void LoraTrainingManager::training_worker() {
             throw std::runtime_error("previous LoRA adapter is missing");
         }
     }
-    const auto trainer = trainer_executable();
+    const auto trainer = compatible_trainer();
     std::error_code error;
-    if (!std::filesystem::is_regular_file(trainer, error)) {
-        throw std::runtime_error(
-            "LoRA trainer is not installed; install the optional LoRA component first");
-    }
     CudaRuntimeState cuda_runtime;
     {
         std::lock_guard lock(status_mutex_);
@@ -1545,7 +1591,7 @@ void LoraTrainingManager::training_worker() {
     const auto f16_path = run_directory / L"personalized-f16.gguf";
     const auto gguf_path = run_directory / L"personalized-Q4_K_M.gguf";
     const auto config_path = model_directory / L"config.json";
-    const auto vocabulary_path = model_directory / L"ime_vocab.json";
+    const auto vocabulary_path = run_directory / gguf_vocabulary_file;
     const auto dataset = write_lora_numeric_dataset(
         records, tables_directory_, config_path, dataset_path,
         pending_options_.max_sequence_length);
@@ -1737,20 +1783,10 @@ void LoraTrainingManager::training_worker() {
     throw_if_cancelled(cancelling_);
     set_status(LoraOperationStage::exporting_model, 0.90,
                u"訓練完成，正在匯出並量化 GGUF…");
-    const std::vector<std::wstring> export_arguments{
-        L"export-gguf",
-        L"--model-config", config_path.wstring(),
-        L"--model", model_directory.wstring(),
-        L"--vocab-file", vocabulary_path.wstring(),
-        L"--adapter", adapter_directory.wstring(),
-        L"--outfile", f16_path.wstring(),
-        L"--outtype", L"f16",
-        L"--quantize", L"Q4_K_M",
-        L"--quantized-outfile", gguf_path.wstring(),
-        L"--force",
-    };
-    run_process(trainer, export_arguments, false);
+    run_process(trainer, export_gguf_arguments(model_directory, vocabulary_path,
+        adapter_directory, f16_path, gguf_path), false);
     std::filesystem::remove(f16_path, error);
+    std::filesystem::remove(vocabulary_path, error);
     if (!std::filesystem::is_regular_file(gguf_path, error)) {
         throw std::runtime_error("trainer completed without producing a GGUF model");
     }

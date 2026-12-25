@@ -34,7 +34,7 @@ std::string compute_base_model_fingerprint(
     constexpr std::string_view format = "llavon-base-model-fingerprint-v1";
     append(format.data(), format.size());
     constexpr std::array<std::string_view, 3> files{
-        "config.json", "ime_vocab.json", "model.safetensors"};
+        "config.json", "tokenizer-v7.json", "model.safetensors"};
     std::vector<char> buffer(1024 * 1024);
     for (const auto filename : files) {
         const std::uint64_t name_size = filename.size();

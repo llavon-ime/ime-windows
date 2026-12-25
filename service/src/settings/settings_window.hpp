@@ -73,7 +73,8 @@ private:
         LoraHistoryTreeAction action,
         std::optional<LoraHistoryBaseView> current_base,
         std::vector<LoraHistoryBaseView> catalog,
-        std::function<void(std::int64_t)> on_action);
+        std::function<void(std::int64_t)> on_action,
+        LoraHistoryGeneration legacy = {});
     void close_history_picker();
     bool begin_lora_history_operation(std::u16string model_path,
         std::function<bool(std::u16string_view)> operation, bool apply_model,

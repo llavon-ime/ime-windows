@@ -38,6 +38,28 @@ int main() {
         catalog_roots[0].fingerprint != fingerprint_b ||
         catalog_roots[0].revision != "revision-b" ||
         catalog_roots[1].fingerprint != fingerprint_a) return 21;
+    using llavon::settings::LoraModelGeneration;
+    const auto fingerprint_c = std::string(64, 'c');
+    const std::vector<llavon::settings::LoraHistoryBaseView> generation_catalog{
+        {.fingerprint = fingerprint_a, .generation = LoraModelGeneration::legacy},
+        {.fingerprint = fingerprint_c, .generation = LoraModelGeneration::current},
+    };
+    const std::vector<llavon::settings::LoraHistoryRunView> generation_runs{
+        {.id = 1, .base_model_fingerprint = fingerprint_a},
+        {.id = 2, .base_model_fingerprint = fingerprint_b},
+        {.id = 3, .base_model_fingerprint = fingerprint_c},
+        {.id = 4, .base_model_fingerprint = std::string(64, 'd')},
+    };
+    const auto current_generation = llavon::settings::lora_history_generation(
+        generation_runs, generation_catalog, current_b, LoraModelGeneration::current);
+    if (current_generation.runs.size() != 2 || current_generation.runs[0].id != 2 ||
+        current_generation.runs[1].id != 3 || current_generation.catalog.size() != 1 ||
+        current_generation.catalog[0].fingerprint != fingerprint_c) return 22;
+    const auto legacy_generation = llavon::settings::lora_history_generation(
+        generation_runs, generation_catalog, current_b, LoraModelGeneration::legacy);
+    if (legacy_generation.runs.size() != 2 || legacy_generation.runs[0].id != 1 ||
+        legacy_generation.runs[1].id != 4 || legacy_generation.catalog.size() != 1 ||
+        legacy_generation.catalog[0].fingerprint != fingerprint_a) return 23;
     const std::vector<std::int64_t> refreshed_ids{-2, -3, 9};
     const std::vector<std::string> refreshed_fingerprints{
         fingerprint_b, fingerprint_a, ""};

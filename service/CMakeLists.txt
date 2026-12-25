@@ -38,6 +38,8 @@ add_executable(llavon-ime-service
     src/service/lora_dataset_builder.hpp
     src/service/base_model_fingerprint.cpp
     src/service/base_model_fingerprint.hpp
+    src/service/gguf_vocabulary.cpp
+    src/service/gguf_vocabulary.hpp
     src/service/lora_training_manager.cpp
     src/service/lora_training_manager.hpp
     src/service/lora_trainer_cleanup.hpp
@@ -244,6 +246,19 @@ if(BUILD_TESTING)
     target_include_directories(model-revision-cleanup-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME model-revision-cleanup COMMAND model-revision-cleanup-tests)
     set_tests_properties(model-revision-cleanup PROPERTIES TIMEOUT 30)
+
+    add_executable(gguf-vocabulary-tests
+        tests/gguf_vocabulary_tests.cpp
+        src/service/gguf_vocabulary.cpp
+        src/service/gguf_vocabulary.hpp
+    )
+    target_compile_features(gguf-vocabulary-tests PRIVATE cxx_std_23)
+    target_compile_definitions(gguf-vocabulary-tests PRIVATE
+        LLAVON_TEST_TOKENIZER=L"${CMAKE_SOURCE_DIR}/ime-core/table/tokenizer-v2.json")
+    target_compile_options(gguf-vocabulary-tests PRIVATE /W4 /WX /utf-8 /permissive-)
+    target_include_directories(gguf-vocabulary-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(gguf-vocabulary-tests PRIVATE reflectcpp::reflectcpp)
+    add_test(NAME gguf-vocabulary COMMAND gguf-vocabulary-tests)
 
     add_executable(lora-history-lca-tests
         tests/lora_history_lca_tests.cpp

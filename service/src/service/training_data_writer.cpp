@@ -305,7 +305,19 @@ void initialize_database(const std::filesystem::path& path) {
             "CREATE TABLE IF NOT EXISTS lora_base_models ("
             "fingerprint TEXT PRIMARY KEY CHECK(length(fingerprint)=64),"
             "revision TEXT NOT NULL,"
-            "output_model_path TEXT NOT NULL)");
+            "output_model_path TEXT NOT NULL,"
+            "model_repository TEXT NULL)");
+        {
+            bool has_repository = false;
+            Statement base_columns(database.get(), "PRAGMA table_info(lora_base_models)");
+            while (base_columns.next()) {
+                if (column_text(base_columns.get(), 1) == "model_repository") has_repository = true;
+            }
+            if (!has_repository) {
+                database.execute(
+                    "ALTER TABLE lora_base_models ADD COLUMN model_repository TEXT NULL");
+            }
+        }
         database.execute(
             "CREATE TABLE IF NOT EXISTS lora_run_commits ("
             "run_id INTEGER NOT NULL REFERENCES lora_training_runs(id),"
@@ -914,14 +926,17 @@ void TrainingDataWriter::register_lora_base_model(
     }
     Database database(database_path_);
     Statement save(database.get(), replace_existing
-        ? "INSERT INTO lora_base_models(fingerprint,revision,output_model_path) "
-          "VALUES(?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET "
-          "revision=excluded.revision,output_model_path=excluded.output_model_path"
-        : "INSERT OR IGNORE INTO lora_base_models(fingerprint,revision,output_model_path) "
-          "VALUES(?,?,?)");
+        ? "INSERT INTO lora_base_models(fingerprint,revision,output_model_path,model_repository) "
+          "VALUES(?,?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET "
+          "revision=excluded.revision,output_model_path=excluded.output_model_path,"
+          "model_repository=COALESCE(excluded.model_repository,model_repository)"
+        : "INSERT OR IGNORE INTO lora_base_models(fingerprint,revision,output_model_path,model_repository) "
+          "VALUES(?,?,?,?)");
     save.bind_text(1, model.fingerprint);
     save.bind_text(2, model.revision);
     save.bind_text(3, utf8::utf16to8(model.output_model_path.u16string()));
+    if (model.model_repository.empty()) save.bind_null(4);
+    else save.bind_text(4, model.model_repository);
     save.execute();
 }
 
@@ -929,7 +944,7 @@ std::vector<LoraBaseModel> TrainingDataWriter::lora_base_models() const noexcept
     try {
         Database database(database_path_);
         Statement select(database.get(),
-            "SELECT fingerprint,revision,output_model_path FROM lora_base_models "
+            "SELECT fingerprint,revision,output_model_path,model_repository FROM lora_base_models "
             "ORDER BY rowid");
         std::vector<LoraBaseModel> result;
         while (select.next()) {
@@ -938,6 +953,7 @@ std::vector<LoraBaseModel> TrainingDataWriter::lora_base_models() const noexcept
                 .revision = column_text(select.get(), 1),
                 .output_model_path = std::filesystem::path(
                     utf8::utf8to16(column_text(select.get(), 2))),
+                .model_repository = column_text(select.get(), 3),
             });
         }
         return result;

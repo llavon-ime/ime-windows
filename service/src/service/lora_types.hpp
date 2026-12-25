@@ -7,6 +7,9 @@
 
 namespace llavon::service {
 
+inline constexpr char lora_model_repository[] = "tony65535/llavon-ime-v2-250m";
+inline constexpr std::int32_t lora_model_context_length = 4096;
+
 enum class LoraOperationStage : std::int32_t {
     idle = 0,
     checking_model = 1,
@@ -21,6 +24,12 @@ enum class LoraOperationStage : std::int32_t {
     checking_trainer = 10,
     installing_trainer = 11,
     checking_updates = 12,
+};
+
+enum class TrainerInstallState : std::int32_t {
+    missing = 0,
+    outdated = 1,
+    ready = 2,
 };
 
 enum class CudaRuntimeState : std::int32_t {
@@ -49,7 +58,7 @@ struct LoraTrainingOptions {
     std::int32_t device = 0;
     std::int32_t seed = 42;
     bool shuffle = true;
-    std::int32_t max_sequence_length = 384;
+    std::int32_t max_sequence_length = lora_model_context_length;
     std::u16string dtype = u"float32";
     std::u16string target_modules = u"q_proj,v_proj";
     LoraTrainingStrength strength = LoraTrainingStrength::low;
@@ -70,7 +79,7 @@ struct LoraOperationStatus {
     std::string base_model_fingerprint;
     std::u16string base_model_output_path;
     std::u16string output_model_path;
-    bool trainer_available = false;
+    TrainerInstallState trainer_state = TrainerInstallState::missing;
     CudaRuntimeState cuda_runtime = CudaRuntimeState::unknown;
     std::u16string trainer_version;
     std::u16string trainer_backend;

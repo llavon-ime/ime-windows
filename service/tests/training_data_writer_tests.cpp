@@ -36,7 +36,7 @@ int base_model_fingerprint_tests(const std::filesystem::path& root) {
     const auto write_fixture = [](const std::filesystem::path& directory,
                                   std::string_view weight) {
         std::ofstream(directory / L"config.json", std::ios::binary) << "config";
-        std::ofstream(directory / L"ime_vocab.json", std::ios::binary) << "vocab";
+        std::ofstream(directory / L"tokenizer-v7.json", std::ios::binary) << "vocab";
         std::ofstream(directory / L"model.safetensors", std::ios::binary) << weight;
     };
     write_fixture(first, "weights");
@@ -50,9 +50,9 @@ int base_model_fingerprint_tests(const std::filesystem::path& root) {
     std::ofstream(second / L"config.json", std::ios::binary) << "config!";
     if (original == llavon::service::compute_base_model_fingerprint(second)) return 120;
     write_fixture(second, "weights");
-    std::ofstream(second / L"ime_vocab.json", std::ios::binary) << "vocab!";
+    std::ofstream(second / L"tokenizer-v7.json", std::ios::binary) << "vocab!";
     if (original == llavon::service::compute_base_model_fingerprint(second)) return 121;
-    std::filesystem::remove(second / L"ime_vocab.json");
+    std::filesystem::remove(second / L"tokenizer-v7.json");
     try {
         (void)llavon::service::compute_base_model_fingerprint(second);
         return 118;
@@ -295,6 +295,15 @@ int branch_lineage_tests(const std::filesystem::path& path) {
         bases = writer.lora_base_models();
         if (bases.size() != 2 || bases[0].revision != "revision-a2" ||
             bases[0].output_model_path != L"A2.gguf") return 123;
+        if (!bases[0].model_repository.empty()) return 127;
+        writer.register_lora_base_model({.fingerprint = std::string(64, 'a'),
+            .revision = "revision-a2", .output_model_path = L"A2.gguf",
+            .model_repository = "owner/model"}, true);
+        writer.register_lora_base_model(
+            {std::string(64, 'a'), "revision-a2", L"A2.gguf"}, true);
+        bases = writer.lora_base_models();
+        if (bases[0].model_repository != "owner/model" ||
+            !bases[1].model_repository.empty()) return 128;
     }
     // Reopening is an idempotence check for both additive schema migration and
     // the permanently remembered legacy identity.

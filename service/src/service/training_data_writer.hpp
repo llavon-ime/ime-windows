@@ -89,6 +89,7 @@ struct LoraBaseModel {
     std::string fingerprint;
     std::string revision;
     std::filesystem::path output_model_path;
+    std::string model_repository;
 };
 
 class TrainingDataWriter final {

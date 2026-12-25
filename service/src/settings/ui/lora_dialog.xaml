@@ -566,7 +566,7 @@
                 <TextBox x:Name="MaxSequenceLength"
                     Grid.Row="13"
                     Grid.Column="1"
-                    Text="384"
+                    Text="4096"
                     Width="220"
                     MinHeight="32"
                     HorizontalAlignment="Left"
@@ -650,18 +650,13 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <!-- Keep the tooltip on an enabled wrapper so it works while the button is disabled. -->
-        <Border x:Name="DialogPrimaryButtonHost"
+        <Button x:Name="DialogPrimaryButton"
+            Style="{StaticResource AccentButtonStyle}"
             Grid.Column="0"
-            Background="Transparent"
-            ToolTipService.ToolTip="施工中 : 因v2版本更新 暫時停用模型微調功能">
-          <Button x:Name="DialogPrimaryButton"
-              Style="{StaticResource AccentButtonStyle}"
-              Content="開始訓練"
-              MinHeight="32"
-              HorizontalAlignment="Stretch"
-              IsEnabled="False"/>
-        </Border>
+            Content="開始訓練"
+            MinHeight="32"
+            HorizontalAlignment="Stretch"
+            IsEnabled="False"/>
         <Button x:Name="DialogSecondaryButton"
             Grid.Column="1"
             Content="關閉"

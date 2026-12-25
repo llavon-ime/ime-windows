@@ -23,6 +23,7 @@ using LoraTrainingOptions = service::LoraTrainingOptions;
 using LoraOperationStatus = service::LoraOperationStatus;
 using LoraOperationStage = service::LoraOperationStage;
 using CudaRuntimeState = service::CudaRuntimeState;
+using TrainerInstallState = service::TrainerInstallState;
 using TaskbarIconColor = service::TaskbarIconColor;
 
 enum class ModelPreparation { prepare, discard };

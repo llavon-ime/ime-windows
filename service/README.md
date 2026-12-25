@@ -263,7 +263,7 @@ UI 透過輪詢背景服務顯示下載與訓練進度，支援隨時取消，�
 
 | 元件 | 來源與下載原則 | 本機存放位置與生命週期 |
 | --- | --- | --- |
-| **基礎模型** | 固定 `tony65535/llavon-ime-llama-250m`（CC BY-NC 4.0），僅在使用者點擊下載／更新後依 HF revision 取得 `config.json`、`ime_vocab.json`、`model.safetensors` | `%LOCALAPPDATA%\Llavon IME\training-assets\tony65535--llavon-ime-llama-250m\<revision>` |
+| **基礎模型** | 固定 `tony65535/llavon-ime-v2-250m`（CC BY-NC 4.0），僅在使用者點擊下載／更新後依 HF revision 取得 `config.json`、`tokenizer-v7.json`、`model.safetensors` | `%LOCALAPPDATA%\Llavon IME\training-assets\tony65535--llavon-ime-v2-250m\<revision>` |
 | **訓練執行產物** | 本機訓練輸出 | `training-assets\runs\` 下依每次訓練獨立建目錄；保留 `adapter_model.safetensors`、`adapter_config.json`、`training_state.json` 供重匯出。新模型成功套用後僅保留最新量化 GGUF（失敗保留舊檔），中間產物 `f16` GGUF 匯出後立即刪除 |
 | **LoRA Trainer（CPU）** | CMake 固定子模組 commit，對應 `commit-<SHA>` manifest；僅下載 `win-x64-cpu` ZIP（內含 CPU 版 LibTorch），驗證大小、SHA-256、壓縮路徑與安裝後 manifest | `%LocalAppData%\Llavon IME\tools\lora\<version>\win-x64-cpu`（以 `current.install` 記錄目前版本；備用舊路徑為 `%ProgramFiles%\Llavon IME\tools\lora\llavon-lora.exe`）。選定版本後自動清理其他版本（含舊版 `cuda`/`rocm` 目錄），清理不追蹤 reparse point 且不誤刪無關檔（清理失敗僅顯示警告） |
 | **CUDA 加速元件（選用，約 3 GB）** | 執行 `llavon-lora runtime install --backend cuda --json` 由訓練器自 NuGet 下載並驗證 TorchSharp CUDA LibTorch，逐行回報 JSON 進度（取消後保留已完成套件可續傳）。Windows 版不提供 ROCm | `%LocalAppData%\Llavon IME\tools\torch-runtimes`（獨立於訓練器版本目錄，更新訓練器時可沿用）。透過 `llavon-lora runtime list --json` 查詢狀態，訓練時傳入 `--runtime-root`；未安裝卻選 `cuda` 會在開訓前提示 |

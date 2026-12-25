@@ -251,8 +251,15 @@ LoraHistoryTreeView make_lora_history_tree(std::vector<LoraHistoryRunView> runs,
     root.RowDefinitions().GetAt(2).Height(GridLength{52, GridUnitType::Pixel});
 
     StackPanel heading;
-    heading.Children().Append(text(action == LoraHistoryTreeAction::apply_model
-        ? L"從訓練歷程套用模型" : L"選擇訓練基底", 18,
+    const auto heading_text = [action] {
+        switch (action) {
+        case LoraHistoryTreeAction::apply_model: return L"從訓練歷程套用模型";
+        case LoraHistoryTreeAction::choose_training_base: return L"選擇訓練基底";
+        case LoraHistoryTreeAction::view_only: return L"舊版訓練歷程";
+        }
+        return L"";
+    }();
+    heading.Children().Append(text(heading_text, 18,
         FontWeights::SemiBold(), text_color));
     Grid::SetRow(heading, 0);
     root.Children().Append(heading);
@@ -782,6 +789,8 @@ LoraHistoryTreeView make_lora_history_tree(std::vector<LoraHistoryRunView> runs,
         action == LoraHistoryTreeAction::apply_model ?
             L"準備此版本" : L"以此版本為基底"));
     selection->confirm.MinWidth(150);
+    if (action == LoraHistoryTreeAction::view_only)
+        selection->confirm.Visibility(Visibility::Collapsed);
     selection->confirm.Click([weak = std::weak_ptr<SelectionState>(selection),
                               callback = std::move(on_action)](const auto&, const auto&) {
         if (const auto current = weak.lock()) callback(current->selected_id);

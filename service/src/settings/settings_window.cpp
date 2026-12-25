@@ -273,6 +273,8 @@ std::vector<LoraHistoryBaseView> load_lora_base_models_snapshot(
             .fingerprint = raw[i].fingerprint,
             .revision = raw[i].revision,
             .output_model_path = raw[i].output_model_path.u16string(),
+            .generation = raw[i].model_repository == service::lora_model_repository
+                ? LoraModelGeneration::current : LoraModelGeneration::legacy,
         });
     }
     return result;
@@ -289,7 +291,16 @@ std::optional<LoraHistoryBaseView> current_lora_base(
         .fingerprint = status->base_model_fingerprint,
         .revision = utf8::utf16to8(status->model_revision),
         .output_model_path = status->base_model_output_path,
+        .generation = LoraModelGeneration::current,
     };
+}
+
+LoraHistoryGeneration load_lora_history_generation(
+    const SettingsConfiguration& configuration,
+    const std::optional<LoraHistoryBaseView>& current_base,
+    LoraModelGeneration generation) {
+    return lora_history_generation(load_lora_history_snapshot(configuration),
+        load_lora_base_models_snapshot(configuration), current_base, generation);
 }
 
 std::int64_t applied_history_id(
@@ -1451,9 +1462,11 @@ bool SettingsWindow::load_training_items(std::u16string_view password, std::int6
 
 void SettingsWindow::show_lora_training_dialog() {
     if (lora_dialog_open_) return;
-    const auto history = load_lora_history_snapshot(configuration_);
-    const auto catalog = load_lora_base_models_snapshot(configuration_);
     const auto dialog_current_base = current_lora_base(configuration_);
+    const auto dialog_generation = load_lora_history_generation(
+        configuration_, dialog_current_base, LoraModelGeneration::current);
+    const auto& history = dialog_generation.runs;
+    const auto& catalog = dialog_generation.catalog;
     const auto applied_base_id = applied_history_id(history,
         configuration_.model_path, configuration_.base_model_path,
         dialog_current_base, catalog);
@@ -1471,7 +1484,6 @@ void SettingsWindow::show_lora_training_dialog() {
         Grid overlay{nullptr};
         ContentControl content{nullptr};
         TextBlock title{nullptr};
-        Border primary_button_host{nullptr};
         Button primary_button{nullptr};
         Button secondary_button{nullptr};
         std::vector<TrainingDataOption> items;
@@ -1560,7 +1572,7 @@ void SettingsWindow::show_lora_training_dialog() {
         bool training_observed = false;
         bool model_applied = false;
         bool model_available = false;
-        bool trainer_available = false;
+        TrainerInstallState trainer_state = TrainerInstallState::missing;
         Expander setup_expander{nullptr};
         TextBlock setup_summary{nullptr};
         bool setup_expansion_initialized = false;
@@ -1592,7 +1604,6 @@ void SettingsWindow::show_lora_training_dialog() {
     const auto dialog_root = state->overlay.as<FrameworkElement>();
     state->content = named<ContentControl>(dialog_root, L"DialogContent");
     state->title = named<TextBlock>(dialog_root, L"DialogTitle");
-    state->primary_button_host = named<Border>(dialog_root, L"DialogPrimaryButtonHost");
     state->primary_button = named<Button>(dialog_root, L"DialogPrimaryButton");
     state->secondary_button = named<Button>(dialog_root, L"DialogSecondaryButton");
     state->main_page = named<ScrollViewer>(dialog_root, L"MainScroll");
@@ -1914,7 +1925,7 @@ void SettingsWindow::show_lora_training_dialog() {
                     state->content.Content(state->training_data_page);
                     state->title.Text(L"檢視訓練資料");
                     state->primary_button.Content(winrt::box_value(L"完成"));
-                    Grid::SetColumnSpan(state->primary_button_host, 2);
+                    Grid::SetColumnSpan(state->primary_button, 2);
                     state->secondary_button.Visibility(Visibility::Collapsed);
                     state->primary_button.IsEnabled(true);
                 });
@@ -1984,7 +1995,8 @@ void SettingsWindow::show_lora_training_dialog() {
         state->max_gradient_norm.Text(L"1");
         state->save_every.Text(L"0");
         state->seed.Text(L"42");
-        state->max_sequence_length.Text(L"384");
+        state->max_sequence_length.Text(
+            std::to_wstring(llavon::service::lora_model_context_length));
         state->target_modules.Text(L"q_proj,v_proj");
         state->device.SelectedIndex(0);
         state->dtype.SelectedIndex(0);
@@ -2069,16 +2081,12 @@ void SettingsWindow::show_lora_training_dialog() {
                   std::to_wstring(state->active_count) + L" 筆"
             : training_count_label(state->active_count));
         state->training_data_button.IsEnabled(state->active_count != 0);
-        // Starting training is temporarily disabled for the v2 model update.
-        // The shared button still completes data review and cancels active training.
         state->primary_button.IsEnabled(
             state->selecting_training_data ||
             (state->training_busy && !state->cancel_requested &&
-                configuration_.actions.cancel_lora));
-        ToolTipService::SetToolTip(state->primary_button_host,
-            state->selecting_training_data || state->training_busy
-                ? nullptr
-                : winrt::box_value(L"施工中 : 因v2版本更新 暫時停用模型微調功能"));
+                configuration_.actions.cancel_lora) ||
+            (!state->busy && !restoring_lora_model_ && state->model_available &&
+                state->trainer_state == TrainerInstallState::ready && eligible != 0));
         if (!state->selecting_training_data) {
             state->primary_button.Content(winrt::box_value(state->training_busy
                 ? (state->cancel_requested ? L"正在取消…" : L"取消訓練") : L"開始訓練"));
@@ -2187,14 +2195,15 @@ void SettingsWindow::show_lora_training_dialog() {
     const auto update_cuda_runtime_row = [state] {
         const auto runtime = state->cuda_runtime;
         state->install_cuda_runtime.IsEnabled(
-            !state->busy && state->trainer_available && runtime == CudaRuntimeState::not_installed);
+            !state->busy && state->trainer_state == TrainerInstallState::ready &&
+                runtime == CudaRuntimeState::not_installed);
         state->remove_cuda_runtime.IsEnabled(
             !state->busy && runtime == CudaRuntimeState::installed);
         state->remove_cuda_runtime.Visibility(
             runtime == CudaRuntimeState::installed ? Visibility::Visible : Visibility::Collapsed);
         state->install_cuda_runtime.Visibility(
             runtime == CudaRuntimeState::installed ? Visibility::Collapsed : Visibility::Visible);
-        if (!state->trainer_available) {
+        if (state->trainer_state != TrainerInstallState::ready) {
             show_setup_icon(state->cuda_runtime_icons, SetupIcon::inactive);
             state->cuda_runtime_status.Text(L"安裝訓練器後可用");
         } else if (runtime == CudaRuntimeState::installed) {
@@ -2299,11 +2308,17 @@ void SettingsWindow::show_lora_training_dialog() {
             status_revision != state->observed_base_revision;
         if (base_identity_changed && !busy && !state->selecting_training_data &&
             !password_dialog_open_ && !restoring_lora_model_) {
-            std::vector<LoraHistoryRunView> refreshed_history;
-            std::vector<LoraHistoryBaseView> refreshed_catalog;
+            const auto refreshed_base = status_fingerprint.empty() ? std::nullopt :
+                std::optional<LoraHistoryBaseView>{LoraHistoryBaseView{
+                    .fingerprint = status_fingerprint,
+                    .revision = status_revision,
+                    .output_model_path = status_base_output_path,
+                    .generation = LoraModelGeneration::current,
+                }};
+            LoraHistoryGeneration refreshed;
             try {
-                refreshed_history = load_lora_history_snapshot(configuration_);
-                refreshed_catalog = load_lora_base_models_snapshot(configuration_);
+                refreshed = load_lora_history_generation(
+                    configuration_, refreshed_base, LoraModelGeneration::current);
             } catch (...) {
                 return;
             }
@@ -2314,14 +2329,9 @@ void SettingsWindow::show_lora_training_dialog() {
                 ? state->base_fingerprints[static_cast<std::size_t>(selected_index)] : "";
             state->observed_base_fingerprint = status_fingerprint;
             state->observed_base_revision = status_revision;
-            state->current_base = status_fingerprint.empty() ? std::nullopt :
-                std::optional<LoraHistoryBaseView>{LoraHistoryBaseView{
-                    .fingerprint = status_fingerprint,
-                    .revision = status_revision,
-                    .output_model_path = status_base_output_path,
-                }};
-            state->history = std::move(refreshed_history);
-            state->catalog = std::move(refreshed_catalog);
+            state->current_base = refreshed_base;
+            state->history = std::move(refreshed.runs);
+            state->catalog = std::move(refreshed.catalog);
             state->rebuilding_base_choices = true;
             state->training_base.Items().Clear();
             state->base_run_ids.clear();
@@ -2381,7 +2391,9 @@ void SettingsWindow::show_lora_training_dialog() {
         if (!training_busy) state->cancel_requested = false;
         if (state->cancel_requested) state->status.Text(L"正在取消訓練並結束子程序…");
         state->model_available = status.model_available != 0;
-        state->trainer_available = status.trainer_available != 0;
+        state->trainer_state = status.trainer_state;
+        const bool trainer_installed = status.trainer_state != TrainerInstallState::missing;
+        const bool trainer_ready = status.trainer_state == TrainerInstallState::ready;
         state->cuda_runtime = status.cuda_runtime;
         if (checking_updates) {
             state->checking_updates_observed = true;
@@ -2391,20 +2403,22 @@ void SettingsWindow::show_lora_training_dialog() {
         }
         const bool model_update = status.model_available && status.model_update_available;
         const bool trainer_update =
-            status.trainer_available && status.trainer_update_available;
+            trainer_installed && status.trainer_update_available;
         const bool setup_needs_attention =
-            !status.model_available || !status.trainer_available ||
+            !status.model_available || !trainer_ready ||
             model_update || trainer_update || downloading_model || trainer_busy;
         if (downloading_model || trainer_busy) {
             state->setup_summary.Text(L"正在安裝…");
         } else if (checking_updates) {
             state->setup_summary.Text(L"正在檢查更新…");
-        } else if (!status.model_available && !status.trainer_available) {
+        } else if (!status.model_available && !trainer_installed) {
             state->setup_summary.Text(L"需要先下載基礎模型和訓練器");
         } else if (!status.model_available) {
             state->setup_summary.Text(L"需要先下載基礎模型");
-        } else if (!status.trainer_available) {
+        } else if (!trainer_installed) {
             state->setup_summary.Text(L"需要先下載 LoRA 訓練器");
+        } else if (!trainer_ready) {
+            state->setup_summary.Text(L"需要更新 LoRA 訓練器");
         } else if (model_update && trainer_update) {
             state->setup_summary.Text(L"可以開始訓練 · 基礎模型和訓練器有新版本");
         } else if (model_update) {
@@ -2438,9 +2452,13 @@ void SettingsWindow::show_lora_training_dialog() {
             state->trainer_status_detail.Text(message);
         } else if (checking_updates) {
             state->trainer_status_detail.Text(L"正在檢查…");
-        } else if (!status.trainer_available) {
+        } else if (!trainer_installed) {
             show_setup_icon(state->trainer_icons, SetupIcon::attention);
             state->trainer_status_detail.Text(L"尚未安裝");
+        } else if (!trainer_ready) {
+            show_setup_icon(state->trainer_icons, SetupIcon::attention);
+            state->trainer_status_detail.Text(
+                std::format(L"需要更新（目前 {}）", installed_version));
         } else if (trainer_update) {
             show_setup_icon(state->trainer_icons, SetupIcon::update);
             state->trainer_status_detail.Text(std::format(L"有新版本 {}（目前 {}）",
@@ -2467,9 +2485,9 @@ void SettingsWindow::show_lora_training_dialog() {
             state->trainer_progress.Value(status.progress * 100);
         state->install_trainer.IsEnabled(!busy);
         state->install_trainer.Content(winrt::box_value(
-            status.trainer_available ? L"更新" : L"下載"));
+            trainer_installed ? L"更新" : L"下載"));
         state->install_trainer.Visibility(
-            !trainer_busy && (!status.trainer_available || trainer_update)
+            !trainer_busy && (!trainer_ready || trainer_update)
                 ? Visibility::Visible : Visibility::Collapsed);
         state->cancel_trainer.Visibility(status.stage == LoraOperationStage::installing_trainer
                                              ? Visibility::Visible
@@ -2602,7 +2620,7 @@ void SettingsWindow::show_lora_training_dialog() {
                 state->content.Content(state->main_page);
                 state->title.Text(L"訓練個人化模型");
                 state->primary_button.Content(winrt::box_value(L"開始訓練"));
-                Grid::SetColumnSpan(state->primary_button_host, 1);
+                Grid::SetColumnSpan(state->primary_button, 1);
                 state->secondary_button.Visibility(Visibility::Visible);
                 refresh_training_selection();
                 return;
@@ -3036,7 +3054,8 @@ void SettingsWindow::show_history_picker(
     LoraHistoryTreeAction action,
     std::optional<LoraHistoryBaseView> current_base,
     std::vector<LoraHistoryBaseView> catalog,
-    std::function<void(std::int64_t)> on_action) {
+    std::function<void(std::int64_t)> on_action,
+    LoraHistoryGeneration legacy) {
     close_history_picker();
 
     Grid overlay;
@@ -3083,6 +3102,26 @@ void SettingsWindow::show_history_picker(
     tree_container.Content(tree);
     Grid::SetRow(tree_container, 1);
     layout.Children().Append(tree_container);
+    const bool has_legacy = !legacy.runs.empty() || !legacy.catalog.empty();
+    SelectorBar generation_tabs{nullptr};
+    Grid legacy_tree{nullptr};
+    UIElement activity_row{nullptr};
+    if (has_legacy) {
+        legacy_tree = make_lora_history_tree(std::move(legacy.runs), -1, -1,
+            LoraHistoryTreeAction::view_only, std::nullopt, std::move(legacy.catalog),
+            [](std::int64_t) {}).root;
+        generation_tabs = SelectorBar();
+        generation_tabs.HorizontalAlignment(HorizontalAlignment::Left);
+        generation_tabs.VerticalAlignment(VerticalAlignment::Top);
+        SelectorBarItem current_tab;
+        current_tab.Text(L"目前");
+        current_tab.IsSelected(true);
+        SelectorBarItem legacy_tab;
+        legacy_tab.Text(L"舊版");
+        generation_tabs.Items().Append(current_tab);
+        generation_tabs.Items().Append(legacy_tab);
+        layout.Children().Append(generation_tabs);
+    }
     if (action == LoraHistoryTreeAction::apply_model) {
         StackPanel activity;
         activity.Spacing(4);
@@ -3117,6 +3156,7 @@ void SettingsWindow::show_history_picker(
         tree.Children().GetAt(2).as<Grid>().Children().Append(apply_button);
         Grid::SetRow(activity, 2);
         layout.Children().Append(activity);
+        activity_row = activity;
         history_picker_progress_ = progress_host;
         history_picker_status_ = status;
         history_picker_apply_button_ = apply_button;
@@ -3161,14 +3201,31 @@ void SettingsWindow::show_history_picker(
             }
         });
     }
+    if (has_legacy) {
+        generation_tabs.SelectionChanged(
+            [this, tree_container, tree, legacy_tree, activity_row,
+             confirm = tree_view.confirm](const SelectorBar& sender, const auto&) {
+                const bool showing_current = sender.SelectedItem() == sender.Items().GetAt(0);
+                tree_container.Content(showing_current ? tree : legacy_tree);
+                if (activity_row) {
+                    activity_row.Visibility(showing_current ? Visibility::Visible
+                                                            : Visibility::Collapsed);
+                }
+                history_picker_prepare_button_ = showing_current ? confirm : nullptr;
+            });
+    }
     panel.Child(layout);
     overlay.Children().Append(panel);
 
-    const auto resize_tree = [panel, tree, action](double width, double height) {
+    const auto resize_tree = [panel, tree, legacy_tree, action](double width, double height) {
         tree.Width(std::clamp(width - 96.0, 0.0, 640.0));
         tree.Height(std::clamp(height -
             (action == LoraHistoryTreeAction::apply_model ? 152.0 : 96.0),
             0.0, 560.0));
+        if (legacy_tree) {
+            legacy_tree.Width(tree.Width());
+            legacy_tree.Height(tree.Height());
+        }
         panel.Width(tree.Width() + 34.0);
     };
     resize_tree(shell_.ActualWidth(), shell_.ActualHeight());
@@ -3196,9 +3253,15 @@ void SettingsWindow::show_history_picker(
 
 void SettingsWindow::show_model_history_tree() {
     try {
+        const auto current_base = current_lora_base(configuration_);
         auto history = load_lora_history_snapshot(configuration_);
         auto catalog = load_lora_base_models_snapshot(configuration_);
-        const auto current_base = current_lora_base(configuration_);
+        auto legacy = lora_history_generation(
+            history, catalog, current_base, LoraModelGeneration::legacy);
+        auto current = lora_history_generation(
+            history, catalog, current_base, LoraModelGeneration::current);
+        history = std::move(current.runs);
+        catalog = std::move(current.catalog);
         const auto applied = applied_history_id(history, configuration_.model_path,
             configuration_.base_model_path, current_base, catalog);
         const auto bases = lora_history_bases(history, current_base, catalog);
@@ -3291,7 +3354,7 @@ void SettingsWindow::show_model_history_tree() {
                     history_picker_status_.Text(L"無法開始準備模型");
                     history_picker_status_.Visibility(Visibility::Visible);
                 }
-            });
+            }, std::move(legacy));
     } catch (const winrt::hresult_error& error) {
         model_note_.Text(L"無法顯示訓練歷程：" + std::wstring(error.message()));
         model_note_.Visibility(Visibility::Visible);

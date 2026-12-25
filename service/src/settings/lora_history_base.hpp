@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace llavon::settings {
@@ -27,13 +28,50 @@ struct LoraHistoryRunView {
     std::string training_request_json;
 };
 
+enum class LoraModelGeneration {
+    current,
+    legacy,
+};
+
 struct LoraHistoryBaseView {
     std::int64_t id = -1;
     std::string fingerprint;
     std::string revision;
     std::u16string output_model_path;
     bool current = false;
+    LoraModelGeneration generation = LoraModelGeneration::legacy;
 };
+
+struct LoraHistoryGeneration {
+    std::vector<LoraHistoryRunView> runs;
+    std::vector<LoraHistoryBaseView> catalog;
+};
+
+inline LoraHistoryGeneration lora_history_generation(
+    const std::vector<LoraHistoryRunView>& runs,
+    const std::vector<LoraHistoryBaseView>& catalog,
+    const std::optional<LoraHistoryBaseView>& current_base,
+    LoraModelGeneration generation) {
+    std::unordered_set<std::string> current_fingerprints;
+    if (current_base && !current_base->fingerprint.empty())
+        current_fingerprints.insert(current_base->fingerprint);
+    for (const auto& base : catalog) {
+        if (base.generation == LoraModelGeneration::current)
+            current_fingerprints.insert(base.fingerprint);
+    }
+    const auto belongs = [&](const std::string& fingerprint) {
+        return current_fingerprints.contains(fingerprint) ==
+            (generation == LoraModelGeneration::current);
+    };
+    LoraHistoryGeneration result;
+    for (const auto& run : runs) {
+        if (belongs(run.base_model_fingerprint)) result.runs.push_back(run);
+    }
+    for (const auto& base : catalog) {
+        if (belongs(base.fingerprint)) result.catalog.push_back(base);
+    }
+    return result;
+}
 
 inline std::size_t find_lora_base_selection(
     const std::vector<std::int64_t>& ids,

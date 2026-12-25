@@ -80,7 +80,9 @@ llavon::settings::SettingsConfiguration test_configuration(PasswordTestState* st
     config.actions.get_lora_status = [state] {
         LoraOperationStatus status;
         status.model_available = state != nullptr;
-        status.trainer_available = state != nullptr;
+        status.trainer_state = state != nullptr
+            ? llavon::service::TrainerInstallState::ready
+            : llavon::service::TrainerInstallState::missing;
         return std::optional{status};
     };
     config.actions.lora_model_action = [](LoraAction) { return true; };

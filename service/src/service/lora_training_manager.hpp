@@ -59,6 +59,7 @@ private:
     void finish_trainer_operation(std::u16string message,
                                   std::u16string trainer_warning = {});
     void training_worker();
+    std::filesystem::path compatible_trainer();
     void prune_obsolete_gguf_models(
         const std::filesystem::path& applied_model_path) const noexcept;
     void set_status(LoraOperationStage stage, double progress,
