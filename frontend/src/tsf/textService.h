@@ -149,6 +149,8 @@ private:
     DocumentId document_of(ITfContext* context);
     winrt::com_ptr<ITfContext> context_of(DocumentId document) const;
     void leave_other_document(DocumentId document);
+    bool selection_left_composition(ITfContext* context, TfEditCookie cookie, ITfEditRecord* edit_record);
+    void leave_composition(DocumentId document);
     InputMode cached_input_mode() const;
 
     HRESULT activate(ITfThreadMgr* pThreadMgr, TfClientId tfClientId);

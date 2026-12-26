@@ -421,6 +421,39 @@ std::optional<std::u16string> layout_text(WPARAM wParam, LPARAM lParam) {
     return text.empty() ? std::nullopt : std::optional{text};
 }
 
+class KeptSelection {
+public:
+    static std::optional<KeptSelection> take(ITfContext* context, TfEditCookie cookie, ITfRange* edited) {
+        TF_SELECTION selection = {};
+        ULONG fetched = 0;
+        if (FAILED(context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) || fetched != 1 ||
+            !selection.range) {
+            return std::nullopt;
+        }
+        KeptSelection kept;
+        kept.context_.copy_from(context);
+        kept.range_.attach(selection.range);
+        kept.style_ = selection.style;
+        LONG start = 0;
+        LONG end = 0;
+        kept.range_->CompareStart(cookie, edited, TF_ANCHOR_END, &start);
+        kept.range_->CompareEnd(cookie, edited, TF_ANCHOR_END, &end);
+        kept.range_->SetGravity(cookie, start >= 0 ? TF_GRAVITY_FORWARD : TF_GRAVITY_BACKWARD,
+                                end >= 0 ? TF_GRAVITY_FORWARD : TF_GRAVITY_BACKWARD);
+        return kept;
+    }
+
+    void restore(TfEditCookie cookie) const {
+        const TF_SELECTION selection = {.range = range_.get(), .style = style_};
+        context_->SetSelection(cookie, 1, &selection);
+    }
+
+private:
+    winrt::com_ptr<ITfContext> context_;
+    winrt::com_ptr<ITfRange> range_;
+    TF_SELECTIONSTYLE style_ = {};
+};
+
 }  // namespace
 
 namespace tsf {
@@ -645,7 +678,7 @@ void TextService::render(DocumentId document, std::uint64_t epoch, const Renderi
     const auto context = context_of(document);
     if (!context) return;
     const auto requested = std::chrono::steady_clock::now();
-    if (trace) ensure_text_edit_sink(context.get());
+    ensure_text_edit_sink(context.get());
     write_composition_text(context.get(), edit_cookie(), epoch, rendering, trace, active_edit_->granted, requested);
 }
 
@@ -1452,8 +1485,56 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite, ITfCompo
     return handle_com_exception();
 }
 
-STDMETHODIMP TextService::OnEndEdit(ITfContext* context, TfEditCookie /*read_only_cookie*/,
-                                    ITfEditRecord* /*edit_record*/) try {
+bool TextService::selection_left_composition(ITfContext* context, TfEditCookie cookie,
+                                             ITfEditRecord* edit_record) {
+    if (!edit_record || !itfComposition || !composition_epoch_ ||
+        !same_com_object(composition_context_.get(), context)) {
+        return false;
+    }
+    if (const auto document = document_of(context);
+        !controller_.owns(document) || controller_.epoch() != *composition_epoch_) {
+        return false;
+    }
+    BOOL changed = FALSE;
+    if (FAILED(edit_record->GetSelectionStatus(&changed)) || !changed) return false;
+
+    winrt::com_ptr<ITfRange> composition;
+    if (FAILED(itfComposition->GetRange(composition.put()))) return false;
+    TF_SELECTION selection = {};
+    ULONG fetched = 0;
+    if (FAILED(context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) || fetched != 1 ||
+        !selection.range) {
+        return false;
+    }
+    winrt::com_ptr<ITfRange> selected;
+    selected.attach(selection.range);
+    LONG start = 0;
+    LONG end = 0;
+    return SUCCEEDED(selected->CompareStart(cookie, composition.get(), TF_ANCHOR_START, &start)) &&
+           SUCCEEDED(selected->CompareEnd(cookie, composition.get(), TF_ANCHOR_END, &end)) && (start < 0 || end > 0);
+}
+
+void TextService::leave_composition(DocumentId document) {
+    candidate_ui_->hide();
+    auto kept = std::make_shared<std::optional<KeptSelection>>();
+    run_edit(document, [this, document, kept] {
+        const auto context = context_of(document);
+        winrt::com_ptr<ITfRange> composition;
+        if (!context || !itfComposition || FAILED(itfComposition->GetRange(composition.put()))) return;
+        *kept = KeptSelection::take(context.get(), edit_cookie(), composition.get());
+    });
+    controller_.discard_reading(document);
+    controller_.seal();
+    run_edit(document, [this, kept] {
+        if (*kept) (*kept)->restore(edit_cookie());
+    });
+}
+
+STDMETHODIMP TextService::OnEndEdit(ITfContext* context, TfEditCookie read_only_cookie,
+                                    ITfEditRecord* edit_record) try {
+    if (selection_left_composition(context, read_only_cookie, edit_record)) {
+        leave_composition(document_of(context));
+    }
     if (!pending_e2e_trace_ || !text_edit_sink_context_ ||
         !same_com_object(text_edit_sink_context_.get(), context)) {
         return S_OK;
