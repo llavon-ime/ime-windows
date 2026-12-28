@@ -67,8 +67,8 @@ void CompositionController::update(Composition& composition, E2eTrace trace) {
         discard();
         return;
     }
-    show(composition);
     request(composition, trace);
+    show(composition);
 }
 
 void CompositionController::request(Composition& composition, E2eTrace trace) {
