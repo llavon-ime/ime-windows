@@ -98,10 +98,16 @@
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="GPU Boost"
-                  Style="{StaticResource SettingsCardHeaderStyle}"/>
-              <TextBlock Text="GPU 推論時提高時脈，可能增加耗電與溫度"
-                  Style="{StaticResource SettingsCaptionStyle}"/>
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <TextBlock Text="GPU Boost"
+                    Style="{StaticResource SettingsCardHeaderStyle}"
+                    VerticalAlignment="Center"/>
+                <Border Style="{StaticResource SettingsInfoIconContainerStyle}"
+                    ToolTipService.ToolTip="GPU 推論時提高時脈，可能增加耗電與溫度"
+                    AutomationProperties.Name="GPU Boost 說明">
+                  <FontIcon Style="{StaticResource SettingsInfoIconStyle}"/>
+                </Border>
+              </StackPanel>
               <TextBlock x:Name="GpuBoostNote"
                   Style="{StaticResource SettingsErrorStyle}"
                   Visibility="Collapsed"/>
@@ -155,10 +161,16 @@
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="立即顯示中文"
-                  Style="{StaticResource SettingsCardHeaderStyle}"/>
-              <TextBlock Text="打完字立刻顯示常用字，模型選好後可能會再換字。可能會增加體感延遲，不建議開啟。"
-                  Style="{StaticResource SettingsCaptionStyle}"/>
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <TextBlock Text="立即顯示中文"
+                    Style="{StaticResource SettingsCardHeaderStyle}"
+                    VerticalAlignment="Center"/>
+                <Border Style="{StaticResource SettingsInfoIconContainerStyle}"
+                    ToolTipService.ToolTip="打完字立刻顯示常用字，模型選好後可能會再換字。可能會增加體感延遲，不建議開啟。"
+                    AutomationProperties.Name="立即顯示中文 說明">
+                  <FontIcon Style="{StaticResource SettingsInfoIconStyle}"/>
+                </Border>
+              </StackPanel>
               <TextBlock x:Name="ImmediateConversionNote"
                   Style="{StaticResource SettingsErrorStyle}"
                   Visibility="Collapsed"/>
@@ -183,10 +195,16 @@
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="關閉 她 / 它 / 牠"
-                  Style="{StaticResource SettingsCardHeaderStyle}"/>
-              <TextBlock Text="開啟後，優先將這三個字以外排名最高的字放在第一位，其餘候選維持原本順序。"
-                  Style="{StaticResource SettingsCaptionStyle}"/>
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <TextBlock Text="關閉 她 / 它 / 牠"
+                    Style="{StaticResource SettingsCardHeaderStyle}"
+                    VerticalAlignment="Center"/>
+                <Border Style="{StaticResource SettingsInfoIconContainerStyle}"
+                    ToolTipService.ToolTip="開啟後，優先將這三個字以外排名最高的字放在第一位，其餘候選維持原本順序。"
+                    AutomationProperties.Name="關閉 她 / 它 / 牠 說明">
+                  <FontIcon Style="{StaticResource SettingsInfoIconStyle}"/>
+                </Border>
+              </StackPanel>
               <TextBlock x:Name="PronounVariantPreferenceNote"
                   Style="{StaticResource SettingsErrorStyle}"
                   Visibility="Collapsed"/>
